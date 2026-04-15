@@ -1,4 +1,4 @@
-//! OpenSSL error queue — `Error`, `ErrorStack`, `ErrState`.
+//! OpenSSL error queue — `Error`, `ErrorStack`, `ErrState` (OpenSSL 3.2+).
 //!
 //! Every OpenSSL operation that can fail pushes one or more records onto a
 //! thread-local error queue.  `ErrorStack::drain()` pops the entire queue and
@@ -221,10 +221,14 @@ impl std::error::Error for ErrorStack {}
 ///
 /// Use this when an OpenSSL error occurs on a worker thread and needs to be
 /// reported to the caller thread.
+///
+/// Requires OpenSSL 3.2+ (`OSSL_ERR_STATE_new/save/restore/free`).
+#[cfg(ossl320)]
 pub struct ErrState {
     ptr: *mut sys::ERR_STATE,
 }
 
+#[cfg(ossl320)]
 impl ErrState {
     /// Capture the current thread's error queue into a new `ErrState`.
     ///
@@ -253,6 +257,7 @@ impl ErrState {
     }
 }
 
+#[cfg(ossl320)]
 impl Drop for ErrState {
     fn drop(&mut self) {
         unsafe { sys::OSSL_ERR_STATE_free(self.ptr) };
@@ -260,6 +265,7 @@ impl Drop for ErrState {
 }
 
 // SAFETY: `OSSL_ERR_STATE` is designed for cross-thread transfer.
+#[cfg(ossl320)]
 unsafe impl Send for ErrState {}
 
 // ── Convenience macros ────────────────────────────────────────────────────────
@@ -343,6 +349,7 @@ mod tests {
         assert!(second.is_empty());
     }
 
+    #[cfg(ossl320)]
     #[test]
     fn err_state_round_trip() {
         unsafe { sys::ERR_clear_error() };

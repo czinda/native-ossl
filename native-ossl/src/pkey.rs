@@ -1116,7 +1116,7 @@ impl Drop for DecapCtx {
 ///
 /// Use this for algorithms where the caller has already hashed the data, such
 /// as raw ECDSA (data is the hash) or raw RSA with explicit padding.  For
-/// algorithms that hash internally, use [`Signer`] or [`MessageSigner`].
+/// algorithms that hash internally, use [`Signer`] or `MessageSigner`.
 ///
 /// The context is reusable: after a successful [`sign`](Self::sign) call the
 /// init state is preserved, so the same padding parameters apply to further

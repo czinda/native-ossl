@@ -127,6 +127,7 @@ fn allow_error_param_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "OSSL_PARAM_modified",
         "OSSL_PARAM_locate",
         "OPENSSL_cleanse",
+        "CRYPTO_memcmp",
     ] {
         b = b.allowlist_item(sym);
     }

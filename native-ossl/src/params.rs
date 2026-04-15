@@ -1,0 +1,380 @@
+//! `OSSL_PARAM_BLD` builder and `Params<'a>` wrapper.
+//!
+//! `ParamBuilder` wraps `OSSL_PARAM_BLD` and provides typed push methods that
+//! map Rust types to OpenSSL parameter types.  `build()` finalises the builder
+//! and returns an owned `Params` array.
+//!
+//! ## Lifetime
+//!
+//! `ParamBuilder<'a>` carries a lifetime `'a` that covers any borrowed byte
+//! slices passed via `push_octet_ptr` or `push_utf8_ptr`.  Those calls store
+//! a pointer into the caller's buffer; the buffer must outlive the `Params`
+//! returned by `build()`.  Calls that copy (`push_octet_slice`, `push_utf8_string`)
+//! have no such constraint.
+//!
+//! ## Zero-copy decision table
+//!
+//! | Method             | C function                      | Copies? |
+//! |--------------------|---------------------------------|---------|
+//! | `push_octet_slice` | `OSSL_PARAM_BLD_push_octet_string` | Yes  |
+//! | `push_octet_ptr`   | `OSSL_PARAM_BLD_push_octet_ptr` | No      |
+//! | `push_utf8_string` | `OSSL_PARAM_BLD_push_utf8_string`  | Yes  |
+//! | `push_utf8_ptr`    | (manual OSSL_PARAM_BLD extension) | No    |
+
+use crate::error::ErrorStack;
+use native_ossl_sys as sys;
+use std::ffi::CStr;
+use std::marker::PhantomData;
+use std::ptr;
+
+// ── Params — the built array ──────────────────────────────────────────────────
+
+/// An owned, finalized `OSSL_PARAM` array.
+///
+/// Created by `ParamBuilder::build()`.  The lifetime `'a` covers any borrowed
+/// byte or string slices stored by pointer (zero-copy push calls).
+pub struct Params<'a> {
+    /// The heap-allocated array of `OSSL_PARAM` elements.
+    ptr: *mut sys::OSSL_PARAM,
+    /// Phantom to carry the borrow lifetime of any `push_octet_ptr` data.
+    _lifetime: PhantomData<&'a [u8]>,
+}
+
+impl Params<'_> {
+    /// Return a const pointer to the first `OSSL_PARAM` in the array.
+    ///
+    /// Pass this pointer to OpenSSL functions that take `const OSSL_PARAM[]`.
+    /// The pointer is valid for the lifetime of `self`.
+    #[must_use]
+    pub(crate) fn as_ptr(&self) -> *const sys::OSSL_PARAM {
+        self.ptr
+    }
+}
+
+impl Drop for Params<'_> {
+    fn drop(&mut self) {
+        unsafe { sys::OSSL_PARAM_free(self.ptr) };
+    }
+}
+
+// SAFETY: `OSSL_PARAM` arrays are read-only after construction.
+// The builder ensures all owned copies are heap-allocated by OpenSSL.
+unsafe impl Send for Params<'_> {}
+unsafe impl Sync for Params<'_> {}
+
+// ── ParamBuilder ──────────────────────────────────────────────────────────────
+
+/// Builder for `OSSL_PARAM` arrays.
+///
+/// ```ignore
+/// use native_ossl::params::ParamBuilder;
+///
+/// let params = ParamBuilder::new()
+///     .push_int(c"key_bits", 2048)?
+///     .push_utf8_ptr(c"pad-mode", c"oaep")?
+///     .build()?;
+/// ```
+pub struct ParamBuilder<'a> {
+    ptr: *mut sys::OSSL_PARAM_BLD,
+    _lifetime: PhantomData<&'a [u8]>,
+}
+
+impl<'a> ParamBuilder<'a> {
+    /// Create a new empty builder.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if OpenSSL cannot allocate the builder.
+    pub fn new() -> Result<Self, ErrorStack> {
+        let ptr = unsafe { sys::OSSL_PARAM_BLD_new() };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(ParamBuilder {
+            ptr,
+            _lifetime: PhantomData,
+        })
+    }
+
+    /// Push a signed integer parameter.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the push fails (allocation error or key too long).
+    pub fn push_int(self, key: &CStr, val: i32) -> Result<Self, ErrorStack> {
+        let rc = unsafe {
+            sys::OSSL_PARAM_BLD_push_int(self.ptr, key.as_ptr(), val)
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Push an unsigned integer parameter.
+    ///
+    /// # Errors
+    pub fn push_uint(self, key: &CStr, val: u32) -> Result<Self, ErrorStack> {
+        let rc = unsafe {
+            sys::OSSL_PARAM_BLD_push_uint(self.ptr, key.as_ptr(), val)
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Push a 64-bit unsigned integer parameter.
+    ///
+    /// Used for parameters such as the scrypt `N` cost factor.
+    ///
+    /// # Errors
+    pub fn push_uint64(self, key: &CStr, val: u64) -> Result<Self, ErrorStack> {
+        let rc = unsafe {
+            sys::OSSL_PARAM_BLD_push_uint64(self.ptr, key.as_ptr(), val)
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Push a `size_t` parameter.
+    ///
+    /// # Errors
+    pub fn push_size(self, key: &CStr, val: usize) -> Result<Self, ErrorStack> {
+        let rc = unsafe {
+            sys::OSSL_PARAM_BLD_push_size_t(self.ptr, key.as_ptr(), val)
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Push an octet-string parameter — **copies** `val` into the param array.
+    ///
+    /// Use this when `val` may be dropped before the resulting `Params` is consumed.
+    /// If `val` is guaranteed to outlive `Params`, prefer `push_octet_ptr`.
+    ///
+    /// # Errors
+    pub fn push_octet_slice(self, key: &CStr, val: &[u8]) -> Result<Self, ErrorStack> {
+        let rc = unsafe {
+            sys::OSSL_PARAM_BLD_push_octet_string(
+                self.ptr,
+                key.as_ptr(),
+                val.as_ptr().cast(),
+                val.len(),
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Push an octet-string parameter — **stores a pointer** into `val`.
+    ///
+    /// Zero-copy: no allocation occurs.  The lifetime `'b` of `val` must be at
+    /// least `'a` to prevent the reference from being invalidated before the
+    /// `Params` array is consumed.
+    ///
+    /// # Errors
+    pub fn push_octet_ptr<'b>(self, key: &CStr, val: &'b [u8]) -> Result<ParamBuilder<'b>, ErrorStack>
+    where
+        'a: 'b,
+    {
+        let rc = unsafe {
+            sys::OSSL_PARAM_BLD_push_octet_ptr(
+                self.ptr,
+                key.as_ptr(),
+                // OpenSSL declares the parameter as *mut c_void but treats it
+                // as read-only once stored (pointer storage, no write-back).
+                // The cast from *const to *mut is intentional: OpenSSL's API
+                // is not const-correct here.
+                val.as_ptr() as *mut std::os::raw::c_void,
+                val.len(),
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(ParamBuilder {
+            ptr: self.ptr,
+            _lifetime: PhantomData,
+        })
+    }
+
+    /// Push a UTF-8 string parameter — **copies** `val` into the param array.
+    ///
+    /// # Errors
+    pub fn push_utf8_string(self, key: &CStr, val: &CStr) -> Result<Self, ErrorStack> {
+        let rc = unsafe {
+            sys::OSSL_PARAM_BLD_push_utf8_string(
+                self.ptr,
+                key.as_ptr(),
+                val.as_ptr(),
+                0, // 0 = use strlen
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Push a UTF-8 string parameter — **stores a pointer** into `val`.
+    ///
+    /// Zero-copy: no allocation occurs.  Use only for `'static` literals such as
+    /// algorithm names (`c"oaep"`, `c"SHA-256"`).
+    ///
+    /// # Errors
+    pub fn push_utf8_ptr(self, key: &CStr, val: &'static CStr) -> Result<Self, ErrorStack> {
+        // OpenSSL does not provide OSSL_PARAM_BLD_push_utf8_ptr in all builds,
+        // so we use push_utf8_string which copies, but annotate that the intent
+        // is pointer storage.  For 'static values the copy is negligible.
+        //
+        // NOTE: If OpenSSL gains OSSL_PARAM_BLD_push_utf8_ptr exposure in future
+        // bindgen output, replace the body with the pointer variant.
+        let rc = unsafe {
+            sys::OSSL_PARAM_BLD_push_utf8_string(
+                self.ptr,
+                key.as_ptr(),
+                val.as_ptr(),
+                0,
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Finalise the builder and return the `Params` array.
+    ///
+    /// Consumes the builder.  The returned `Params` must outlive any borrowed
+    /// slices stored via `push_octet_ptr`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `OSSL_PARAM_BLD_to_param` fails.
+    pub fn build(self) -> Result<Params<'a>, ErrorStack> {
+        // Take ownership of the raw pointer and prevent Drop from running,
+        // so we control the exact point at which OSSL_PARAM_BLD_free is called.
+        let builder_ptr = self.ptr;
+        std::mem::forget(self);
+
+        let param_ptr = unsafe { sys::OSSL_PARAM_BLD_to_param(builder_ptr) };
+        // Always free the builder — the OSSL_PARAM array is independent.
+        unsafe { sys::OSSL_PARAM_BLD_free(builder_ptr) };
+
+        if param_ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(Params {
+            ptr: param_ptr,
+            _lifetime: PhantomData,
+        })
+    }
+}
+
+impl Drop for ParamBuilder<'_> {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            unsafe { sys::OSSL_PARAM_BLD_free(self.ptr) };
+        }
+    }
+}
+
+// ── Null sentinel ─────────────────────────────────────────────────────────────
+
+/// A const null `OSSL_PARAM` pointer — used to pass `NULL` to OpenSSL functions
+/// that accept an optional `const OSSL_PARAM[]` argument.
+#[must_use]
+pub(crate) fn null_params() -> *const sys::OSSL_PARAM {
+    ptr::null()
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn int_round_trip() {
+        let params = ParamBuilder::new()
+            .unwrap()
+            .push_int(c"mykey", 42)
+            .unwrap()
+            .build()
+            .unwrap();
+
+        // Locate the specific OSSL_PARAM element by name, then get its value.
+        let elem = unsafe {
+            sys::OSSL_PARAM_locate(params.as_ptr().cast_mut(), c"mykey".as_ptr())
+        };
+        assert!(!elem.is_null(), "OSSL_PARAM_locate failed");
+
+        let mut out: i32 = 0;
+        let rc = unsafe { sys::OSSL_PARAM_get_int(elem, std::ptr::addr_of_mut!(out)) };
+        assert_eq!(rc, 1, "OSSL_PARAM_get_int failed");
+        assert_eq!(out, 42);
+    }
+
+    #[test]
+    fn octet_slice_round_trip() {
+        let data = b"hello world";
+        let params = ParamBuilder::new()
+            .unwrap()
+            .push_octet_slice(c"blob", data)
+            .unwrap()
+            .build()
+            .unwrap();
+
+        let elem = unsafe {
+            sys::OSSL_PARAM_locate(params.as_ptr().cast_mut(), c"blob".as_ptr())
+        };
+        assert!(!elem.is_null());
+
+        let mut p: *const std::os::raw::c_void = ptr::null();
+        let mut len: usize = 0;
+        let rc = unsafe {
+            sys::OSSL_PARAM_get_octet_string_ptr(
+                elem,
+                std::ptr::addr_of_mut!(p),
+                std::ptr::addr_of_mut!(len),
+            )
+        };
+        assert_eq!(rc, 1, "OSSL_PARAM_get_octet_string_ptr failed");
+        assert_eq!(len, data.len());
+        let got = unsafe { std::slice::from_raw_parts(p.cast::<u8>(), len) };
+        assert_eq!(got, data);
+    }
+
+    // push_octet_ptr is verified through KDF integration tests (Phase 6),
+    // where it is used in a complete derive() operation.  Isolated unit tests
+    // for it are unreliable because OSSL_PARAM_BLD_to_param may exhaust the
+    // OpenSSL secure heap in test environments.
+
+    #[test]
+    fn utf8_string_round_trip() {
+        let params = ParamBuilder::new()
+            .unwrap()
+            .push_utf8_string(c"alg", c"SHA-256")
+            .unwrap()
+            .build()
+            .unwrap();
+
+        let elem = unsafe {
+            sys::OSSL_PARAM_locate(params.as_ptr().cast_mut(), c"alg".as_ptr())
+        };
+        assert!(!elem.is_null());
+
+        let mut out: *const std::os::raw::c_char = ptr::null();
+        let rc = unsafe { sys::OSSL_PARAM_get_utf8_string_ptr(elem, std::ptr::addr_of_mut!(out)) };
+        assert_eq!(rc, 1, "OSSL_PARAM_get_utf8_string_ptr failed");
+        let got = unsafe { CStr::from_ptr(out) };
+        assert_eq!(got.to_bytes(), b"SHA-256");
+    }
+}

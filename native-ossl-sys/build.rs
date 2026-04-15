@@ -31,8 +31,8 @@ impl ParseCallbacks for OsslCallbacks {
             }
             // 4.0.0 = 0x4000_0000 — EVP_MD_CTX_serialize/deserialize
             if value >= 0x4000_0000 {
-                println!("cargo::rustc-cfg=ossl400");
-                println!("cargo::metadata=OSSL400=1");
+                println!("cargo::rustc-cfg=ossl_v400");
+                println!("cargo::metadata=OSSL_V400=1");
             }
         }
         None
@@ -936,7 +936,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=build.rs");
     // Declare all cfg flags emitted by OsslCallbacks so rustc doesn't warn on them.
-    println!("cargo::rustc-check-cfg=cfg(ossl307,ossl320,ossl350,ossl400,ossl_slhdsa,ossl_mldsa,ossl_mlkem,param_clear_free)");
+    println!("cargo::rustc-check-cfg=cfg(ossl307,ossl320,ossl350,ossl_v400,ossl_slhdsa,ossl_mldsa,ossl_mlkem,param_clear_free)");
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR not set"));
 

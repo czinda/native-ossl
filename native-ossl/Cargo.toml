@@ -1,0 +1,13 @@
+[package]
+name    = "native-ossl"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+native-ossl-sys = { path = "../native-ossl-sys" }
+
+[dev-dependencies]
+hex = "0.4"
+
+[lints]
+workspace = true

@@ -1,0 +1,277 @@
+# TLS
+
+## Overview
+
+TLS involves three types:
+
+- **`SslCtx`** — shared configuration (certificates, ciphers, protocol version).
+  Can be wrapped in `Arc<SslCtx>` and shared across threads.
+- **`Ssl`** — per-connection state. Exclusive ownership; not `Clone`.
+- **`SslSession`** — resumable session. Reference-counted; can be shared.
+
+## Protocol Version
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TlsVersion {
+    Tls12 = 0x0303,
+    Tls13 = 0x0304,
+}
+```
+
+## Verify Mode
+
+```rust
+pub struct SslVerifyMode(i32);
+
+impl SslVerifyMode {
+    pub const NONE: Self;                   // no peer certificate required
+    pub const PEER: Self;                   // request peer certificate
+    pub const FAIL_IF_NO_PEER_CERT: Self;   // require peer certificate
+
+    pub fn or(self, other: Self) -> Self;
+}
+```
+
+## I/O Errors
+
+```rust
+pub enum SslIoError {
+    WantRead,               // non-blocking: no data available yet
+    WantWrite,              // non-blocking: write buffer full
+    ZeroReturn,             // peer closed cleanly
+    Syscall(ErrorStack),    // underlying I/O syscall error
+    Ssl(ErrorStack),        // OpenSSL protocol error
+    Other(i32),             // unexpected error code
+}
+
+impl std::error::Error for SslIoError {}
+```
+
+## `SslCtx` — Shared Configuration
+
+```rust
+pub struct SslCtx { /* SSL_CTX* */ }
+
+impl SslCtx {
+    /// Generic context (TLS_method) — usable for both client and server.
+    pub fn new() -> Result<Self, ErrorStack>;
+
+    /// Client-only context (TLS_client_method).
+    pub fn new_client() -> Result<Self, ErrorStack>;
+
+    /// Server-only context (TLS_server_method).
+    pub fn new_server() -> Result<Self, ErrorStack>;
+
+    pub fn set_min_proto_version(&self, ver: TlsVersion) -> Result<(), ErrorStack>;
+    pub fn set_max_proto_version(&self, ver: TlsVersion) -> Result<(), ErrorStack>;
+
+    pub fn set_verify(&self, mode: SslVerifyMode);
+
+    /// Set TLS 1.2 cipher list (colon-separated OpenSSL names).
+    pub fn set_cipher_list(&self, list: &CStr) -> Result<(), ErrorStack>;
+
+    /// Set TLS 1.3 ciphersuites.
+    pub fn set_ciphersuites(&self, list: &CStr) -> Result<(), ErrorStack>;
+
+    pub fn use_certificate(&self, cert: &X509) -> Result<(), ErrorStack>;
+    pub fn use_private_key<T: HasPrivate>(&self, key: &Pkey<T>) -> Result<(), ErrorStack>;
+    pub fn check_private_key(&self) -> Result<(), ErrorStack>;
+
+    /// Load system default CA certificates.
+    pub fn set_default_verify_paths(&self) -> Result<(), ErrorStack>;
+
+    /// Disable session caching.
+    pub fn disable_session_cache(&self);
+
+    /// Create a new connection from this context.
+    pub fn new_ssl(&self) -> Result<Ssl, ErrorStack>;
+}
+
+impl Clone for SslCtx { /* SSL_CTX_up_ref */ }
+impl Drop  for SslCtx { /* SSL_CTX_free  */ }
+unsafe impl Send for SslCtx {}
+unsafe impl Sync for SslCtx {}
+```
+
+## `Ssl` — Per-Connection State
+
+```rust
+pub struct Ssl { /* SSL* */ }
+
+impl Ssl {
+    /// Attach a single duplex BIO (rbio == wbio, e.g. a BIO pair end).
+    pub fn set_bio_duplex(&mut self, bio: Bio);
+
+    /// Attach separate read and write BIOs. Transfers ownership of both.
+    pub fn set_bio(&mut self, rbio: Bio, wbio: Bio);
+
+    /// Set the SNI hostname (calls SSL_ctrl directly; macro workaround).
+    pub fn set_hostname(&mut self, hostname: &CStr) -> Result<(), ErrorStack>;
+
+    pub fn set_connect_state(&mut self);
+    pub fn set_accept_state(&mut self);
+
+    pub fn connect(&mut self) -> Result<(), SslIoError>;
+    pub fn accept(&mut self)  -> Result<(), SslIoError>;
+    pub fn do_handshake(&mut self) -> Result<(), SslIoError>;
+
+    pub fn read(&mut self, buf: &mut [u8]) -> Result<usize, SslIoError>;
+    pub fn write(&mut self, buf: &[u8])    -> Result<usize, SslIoError>;
+
+    pub fn shutdown(&mut self) -> Result<ShutdownResult, ErrorStack>;
+
+    /// Peer's certificate (owned; X509_up_ref'd).
+    pub fn peer_certificate(&self) -> Option<X509>;
+
+    pub fn get1_session(&self) -> Option<SslSession>;
+    pub fn set_session(&mut self, session: &SslSession) -> Result<(), ErrorStack>;
+}
+
+impl Drop for Ssl { /* SSL_free */ }
+unsafe impl Send for Ssl {}
+// Ssl is !Clone and !Sync — exclusive ownership only
+```
+
+## `ShutdownResult`
+
+```rust
+pub enum ShutdownResult {
+    Sent,     // first close_notify sent; call shutdown() again to complete
+    Complete, // bidirectional shutdown finished
+}
+```
+
+## `SslSession`
+
+```rust
+pub struct SslSession { /* SSL_SESSION* */ }
+
+impl Clone for SslSession { /* SSL_SESSION_up_ref */ }
+impl Drop  for SslSession { /* SSL_SESSION_free  */ }
+unsafe impl Send for SslSession {}
+unsafe impl Sync for SslSession {}
+```
+
+## Examples
+
+### TLS Client
+
+```rust
+use native_ossl::ssl::{SslCtx, TlsVersion, SslVerifyMode};
+use native_ossl::bio::Bio;
+use std::net::TcpStream;
+
+let ctx = SslCtx::new_client()?;
+ctx.set_min_proto_version(TlsVersion::Tls12)?;
+ctx.set_verify(SslVerifyMode::PEER);
+ctx.set_default_verify_paths()?;
+
+let mut ssl = ctx.new_ssl()?;
+ssl.set_hostname(c"example.com")?;
+
+// Wrap a TCP stream with a memory BIO
+// (attach the stream-backed BIO for a real connection)
+ssl.set_connect_state();
+ssl.connect()?;  // performs handshake
+
+let request = b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";
+ssl.write(request)?;
+
+let mut buf = vec![0u8; 4096];
+let n = ssl.read(&mut buf)?;
+println!("{}", std::str::from_utf8(&buf[..n]).unwrap_or("(non-UTF-8)"));
+
+ssl.shutdown()?;
+```
+
+### TLS Server
+
+```rust
+use native_ossl::ssl::{SslCtx, TlsVersion, SslVerifyMode};
+use native_ossl::x509::X509;
+use native_ossl::pkey::Pkey;
+
+let cert = X509::from_pem(&std::fs::read("server.crt")?)?;
+let key  = Pkey::<native_ossl::pkey::Private>::from_pem(&std::fs::read("server.key")?)?;
+
+let ctx = SslCtx::new_server()?;
+ctx.set_min_proto_version(TlsVersion::Tls12)?;
+ctx.use_certificate(&cert)?;
+ctx.use_private_key(&key)?;
+ctx.check_private_key()?;
+
+// For each accepted connection:
+let mut ssl = ctx.new_ssl()?;
+// ssl.set_bio(...);  // attach the accepted socket's BIO
+ssl.set_accept_state();
+ssl.accept()?;  // performs handshake
+```
+
+### In-Memory TLS Handshake (Testing)
+
+Use `BIO_new_bio_pair` to create two linked in-memory BIOs for testing without a
+real socket:
+
+```rust
+use native_ossl::ssl::{SslCtx, TlsVersion};
+use native_ossl::bio::Bio;
+
+// Set up client and server contexts
+let client_ctx = SslCtx::new_client()?;
+client_ctx.set_min_proto_version(TlsVersion::Tls12)?;
+
+let server_ctx = SslCtx::new_server()?;
+server_ctx.use_certificate(&cert)?;
+server_ctx.use_private_key(&key)?;
+server_ctx.check_private_key()?;
+
+let mut client = client_ctx.new_ssl()?;
+let mut server = server_ctx.new_ssl()?;
+
+// Create paired in-memory BIOs.
+// Data written to bio1 is readable from bio2, and vice versa.
+let (bio1, bio2) = Bio::new_bio_pair()?;
+client.set_bio_duplex(bio1);
+server.set_bio_duplex(bio2);
+
+// Drive the handshake until both sides report success.
+loop {
+    let c = client.do_handshake();
+    let s = server.do_handshake();
+    match (c, s) {
+        (Ok(()), Ok(())) => break,
+        (Err(native_ossl::ssl::SslIoError::WantRead), _) => continue,
+        (_, Err(native_ossl::ssl::SslIoError::WantRead)) => continue,
+        (Err(e), _) | (_, Err(e)) => return Err(e.into()),
+    }
+}
+
+// Exchange application data.
+client.write(b"ping")?;
+let mut buf = [0u8; 4];
+server.read(&mut buf)?;
+assert_eq!(&buf, b"ping");
+```
+
+## Design Notes
+
+- **`SslCtx` methods take `&self`** — the underlying C functions take `SSL_CTX*`
+  but do not invalidate shared state. `&self` allows multiple threads to configure
+  from the same `Arc<SslCtx>`.
+- **Protocol version macros** — `SSL_CTX_set_min_proto_version` and
+  `SSL_CTX_set_max_proto_version` are C macros and cannot be exposed by bindgen.
+  The implementation calls `SSL_CTX_ctrl` directly with the numeric ctrl codes.
+- **SNI is also a macro** — `SSL_set_tlsext_host_name` is likewise a C macro.
+  The implementation calls `SSL_ctrl` with ctrl code 55.
+- **`set_bio` transfers ownership** — after `set_bio` or `set_bio_duplex`, the BIO
+  is owned by the `SSL` object. The Rust wrapper uses `mem::forget` to avoid a
+  double-free.
+- **`Ssl` is `Send` but `!Sync`** — exclusive ownership makes moving it to another
+  thread safe, but sharing a reference without a mutex is not.
+- **Session resumption** — save the session with `ssl.get1_session()` after a
+  successful handshake, then pass it to `ssl.set_session(...)` for the next
+  connection to the same server.
+- **No `SslBuilder`** — the builder pattern was dropped in favour of direct
+  methods on `SslCtx`. The `new_client()` / `new_server()` constructors cover the
+  common role distinction.

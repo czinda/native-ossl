@@ -1448,7 +1448,7 @@ impl SigAlg {
         name: &std::ffi::CStr,
         props: Option<&std::ffi::CStr>,
     ) -> Result<Self, ErrorStack> {
-        let props_ptr = props.map_or(std::ptr::null(), |p| p.as_ptr());
+        let props_ptr = props.map_or(std::ptr::null(), std::ffi::CStr::as_ptr);
         let ptr =
             unsafe { sys::EVP_SIGNATURE_fetch(std::ptr::null_mut(), name.as_ptr(), props_ptr) };
         if ptr.is_null() {
@@ -1465,7 +1465,7 @@ impl SigAlg {
         name: &std::ffi::CStr,
         props: Option<&std::ffi::CStr>,
     ) -> Result<Self, ErrorStack> {
-        let props_ptr = props.map_or(std::ptr::null(), |p| p.as_ptr());
+        let props_ptr = props.map_or(std::ptr::null(), std::ffi::CStr::as_ptr);
         let ptr = unsafe { sys::EVP_SIGNATURE_fetch(ctx.as_ptr(), name.as_ptr(), props_ptr) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
@@ -1864,7 +1864,7 @@ mod tests {
         assert!(key.is_a(c"ED25519"));
     }
 
-    /// RawSigner / RawVerifier round-trip with P-256 ECDSA over a pre-hashed digest.
+    /// `RawSigner` / `RawVerifier` round-trip with P-256 ECDSA over a pre-hashed digest.
     #[test]
     fn ecdsa_p256_raw_sign_verify() {
         // Generate P-256 key.
@@ -1890,7 +1890,7 @@ mod tests {
         verifier.verify(&tbs, &sig).unwrap();
     }
 
-    /// RawVerifier rejects a tampered signature.
+    /// `RawVerifier` rejects a tampered signature.
     #[test]
     fn ecdsa_p256_raw_verify_tampered_fails() {
         let mut kgen = KeygenCtx::new(c"EC").unwrap();
@@ -1916,12 +1916,12 @@ mod tests {
         assert!(verifier.verify(&tbs, &sig).is_err());
     }
 
-    /// SigAlg: fetch, clone, drop — verifies EVP_SIGNATURE lifecycle.
+    /// `SigAlg`: fetch, clone, drop — verifies `EVP_SIGNATURE` lifecycle.
     ///
-    /// Does not attempt sign_message_final: OpenSSL 3.5's built-in ML-DSA
-    /// provider implements only the one-shot EVP_DigestSign path, not
-    /// OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_FINAL.  Actual ML-DSA signing is
-    /// done via Signer (DigestSign with NULL digest).
+    /// Does not attempt `sign_message_final`: OpenSSL 3.5's built-in ML-DSA
+    /// provider implements only the one-shot `EVP_DigestSign` path, not
+    /// `OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_FINAL`.  Actual ML-DSA signing is
+    /// done via Signer (`DigestSign` with NULL digest).
     #[cfg(ossl320)]
     #[test]
     fn sig_alg_fetch_clone_drop() {
@@ -1931,10 +1931,10 @@ mod tests {
         drop(alg2); // both up_ref / free paths exercised
     }
 
-    /// MessageSigner construction and supports_streaming probe for Ed25519.
+    /// `MessageSigner` construction and `supports_streaming` probe for Ed25519.
     ///
-    /// Ed25519 supports EVP_PKEY_sign_message_init.  The streaming probe
-    /// uses ERR_set_mark / ERR_pop_to_mark so it cannot leave error state.
+    /// Ed25519 supports `EVP_PKEY_sign_message_init`.  The streaming probe
+    /// uses `ERR_set_mark` / `ERR_pop_to_mark` so it cannot leave error state.
     #[cfg(ossl320)]
     #[test]
     fn message_signer_construction_and_streaming_probe() {
@@ -1950,7 +1950,7 @@ mod tests {
         assert_eq!(crate::error::ErrorStack::drain().errors().count(), 0);
     }
 
-    /// MessageVerifier construction for Ed25519.
+    /// `MessageVerifier` construction for Ed25519.
     #[cfg(ossl320)]
     #[test]
     fn message_verifier_construction() {

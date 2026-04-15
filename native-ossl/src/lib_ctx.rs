@@ -20,8 +20,12 @@ use native_ossl_sys as sys;
 ///
 /// Wrap in `Arc<LibCtx>` before passing to algorithm descriptors; they will
 /// clone the `Arc` to keep the context alive.
+#[derive(Debug)]
 pub struct LibCtx {
     ptr: *mut sys::OSSL_LIB_CTX,
+    /// When `false` this `LibCtx` was created from an externally-owned pointer
+    /// and must **not** call `OSSL_LIB_CTX_free` on drop.
+    owned: bool,
 }
 
 impl LibCtx {
@@ -38,7 +42,7 @@ impl LibCtx {
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
-        Ok(LibCtx { ptr })
+        Ok(LibCtx { ptr, owned: true })
     }
 
     /// Load a provider into this library context.
@@ -63,14 +67,30 @@ impl LibCtx {
 
     /// Return the raw `OSSL_LIB_CTX*` pointer.  Valid while `self` is alive.
     #[must_use]
-    pub(crate) fn as_ptr(&self) -> *mut sys::OSSL_LIB_CTX {
+    pub fn as_ptr(&self) -> *mut sys::OSSL_LIB_CTX {
         self.ptr
+    }
+
+    /// Wrap a raw `OSSL_LIB_CTX*` that is owned and managed externally.
+    ///
+    /// The resulting `LibCtx` will NOT call `OSSL_LIB_CTX_free` when dropped.
+    /// Use this only when the raw pointer's lifetime is guaranteed to exceed the
+    /// `LibCtx` (e.g. a context received from a FIPS provider callback).
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure that `ptr` is a valid, non-null `OSSL_LIB_CTX*`
+    /// that remains valid for as long as the returned `LibCtx` is alive.
+    pub unsafe fn from_raw_unowned(ptr: *mut sys::OSSL_LIB_CTX) -> Self {
+        LibCtx { ptr, owned: false }
     }
 }
 
 impl Drop for LibCtx {
     fn drop(&mut self) {
-        unsafe { sys::OSSL_LIB_CTX_free(self.ptr) };
+        if self.owned {
+            unsafe { sys::OSSL_LIB_CTX_free(self.ptr) };
+        }
     }
 }
 

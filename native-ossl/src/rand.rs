@@ -35,6 +35,29 @@ impl RandAlg {
         Ok(RandAlg { ptr })
     }
 
+    /// Fetch a RAND algorithm within an explicit library context.
+    ///
+    /// Use this when the DRBG must be bound to a specific provider set
+    /// (e.g. a FIPS-isolated `LibCtx`).
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the algorithm is not available in `ctx`.
+    pub fn fetch_in(
+        ctx: &std::sync::Arc<crate::lib_ctx::LibCtx>,
+        name: &CStr,
+        props: Option<&CStr>,
+    ) -> Result<Self, ErrorStack> {
+        let props_ptr = props.map_or(std::ptr::null(), CStr::as_ptr);
+        let ptr = unsafe {
+            sys::EVP_RAND_fetch(ctx.as_ptr(), name.as_ptr(), props_ptr)
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(RandAlg { ptr })
+    }
+
     /// Return the raw `EVP_RAND*` pointer.  Valid for the lifetime of `self`.
     #[must_use]
     pub(crate) fn as_ptr(&self) -> *mut sys::EVP_RAND {
@@ -104,6 +127,18 @@ impl Rand {
         Self::fill(&mut buf)?;
         Ok(buf)
     }
+
+    /// Allocate and fill a `Vec<u8>` of `n` private random bytes.
+    ///
+    /// Equivalent to `bytes` but uses `RAND_priv_bytes` — suitable for key
+    /// material and other values that must not be disclosed.
+    ///
+    /// # Errors
+    pub fn bytes_private(n: usize) -> Result<Vec<u8>, crate::error::ErrorStack> {
+        let mut buf = vec![0u8; n];
+        Self::fill_private(&mut buf)?;
+        Ok(buf)
+    }
 }
 
 // ── GenerateRequest — named struct for EVP_RAND_generate parameters ───────────
@@ -131,6 +166,24 @@ impl Default for GenerateRequest<'_> {
             additional_input: None,
         }
     }
+}
+
+// ── RandState ─────────────────────────────────────────────────────────────────
+
+/// Lifecycle state of a `RandCtx` DRBG instance.
+///
+/// Returned by [`RandCtx::state`]. Maps the `EVP_RAND_STATE_*` constants
+/// from `<openssl/evp.h>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RandState {
+    /// Context created but not yet instantiated (seeded).
+    Uninitialised,
+    /// Context is seeded and ready to generate.
+    Ready,
+    /// Context entered an unrecoverable error state.
+    Error,
+    /// Unrecognised value returned by OpenSSL (forward-compat guard).
+    Unknown(i32),
 }
 
 // ── RandCtx — EVP_RAND_CTX wrapper ───────────────────────────────────────────
@@ -217,10 +270,34 @@ impl RandCtx {
         Ok(())
     }
 
+    /// Generate random bytes with default parameters (strength=256, no prediction
+    /// resistance, no additional input).
+    ///
+    /// Equivalent to calling `generate` with [`GenerateRequest::default`].
+    /// Call [`Self::instantiate`] before the first `fill`.
+    ///
+    /// # Errors
+    pub fn fill(&mut self, out: &mut [u8]) -> Result<(), crate::error::ErrorStack> {
+        self.generate(out, &GenerateRequest::default())
+    }
+
     /// Security strength of this DRBG instance in bits.
     #[must_use]
     pub fn strength(&self) -> u32 {
         unsafe { sys::EVP_RAND_get_strength(self.ptr) }
+    }
+
+    /// Current lifecycle state of this DRBG context.
+    ///
+    /// Returns [`RandState::Ready`] after a successful [`Self::instantiate`].
+    #[must_use]
+    pub fn state(&self) -> RandState {
+        match unsafe { sys::EVP_RAND_get_state(self.ptr) } {
+            0 => RandState::Uninitialised,
+            1 => RandState::Ready,
+            2 => RandState::Error,
+            n => RandState::Unknown(n),
+        }
     }
 
     /// Return a reference to the process-wide **public** DRBG.

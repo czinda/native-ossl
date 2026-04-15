@@ -2,6 +2,38 @@
 
 use native_ossl_sys as sys;
 
+// ── Constant-time comparison ──────────────────────────────────────────────────
+
+/// Compare two byte slices in constant time, returning `true` iff they are equal.
+///
+/// The comparison time is proportional to the slice length and does not depend
+/// on the data values, preventing timing side-channel attacks.
+///
+/// Slices of different lengths return `false` immediately (without constant-time
+/// behaviour), since lengths are generally not considered secret.  If you need
+/// to conceal the length, pad both inputs to the same size before calling.
+///
+/// Backed by `CRYPTO_memcmp` from OpenSSL.
+#[must_use]
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    if a.is_empty() {
+        return true;
+    }
+    // SAFETY: both slices are valid for `a.len()` bytes (guaranteed by Rust)
+    // and are not mutated; CRYPTO_memcmp reads them in constant time.
+    let rc = unsafe {
+        sys::CRYPTO_memcmp(
+            a.as_ptr().cast::<std::ffi::c_void>(),
+            b.as_ptr().cast::<std::ffi::c_void>(),
+            a.len(),
+        )
+    };
+    rc == 0
+}
+
 // ── SecretBuf ─────────────────────────────────────────────────────────────────
 
 /// A heap buffer that is securely zeroed via `OPENSSL_cleanse` on drop.
@@ -89,7 +121,36 @@ unsafe impl Sync for SecretBuf {}
 
 #[cfg(test)]
 mod tests {
-    use super::SecretBuf;
+    use super::{ct_eq, SecretBuf};
+
+    #[test]
+    fn ct_eq_equal_slices() {
+        assert!(ct_eq(b"hello", b"hello"));
+    }
+
+    #[test]
+    fn ct_eq_different_values() {
+        assert!(!ct_eq(b"hello", b"world"));
+    }
+
+    #[test]
+    fn ct_eq_different_lengths() {
+        assert!(!ct_eq(b"hi", b"hii"));
+    }
+
+    #[test]
+    fn ct_eq_empty_slices() {
+        assert!(ct_eq(b"", b""));
+    }
+
+    #[test]
+    fn ct_eq_one_byte_differ() {
+        assert!(!ct_eq(&[0u8; 32], &{
+            let mut v = [0u8; 32];
+            v[31] = 1;
+            v
+        }));
+    }
 
     #[test]
     fn with_len_creates_correct_size() {

@@ -141,14 +141,16 @@ impl X509 {
     #[must_use]
     pub fn subject_name(&self) -> X509Name<'_> {
         // get0: does not increment ref count; valid while self is alive.
-        let ptr = unsafe { sys::X509_get_subject_name(self.ptr) };
+        // OpenSSL 4.x made this return `*const`; cast is safe — we never
+        // mutate through the borrowed pointer.
+        let ptr = unsafe { sys::X509_get_subject_name(self.ptr) } as *mut _;
         X509Name { ptr, _owner: PhantomData }
     }
 
     /// Issuer distinguished name (borrowed).
     #[must_use]
     pub fn issuer_name(&self) -> X509Name<'_> {
-        let ptr = unsafe { sys::X509_get_issuer_name(self.ptr) };
+        let ptr = unsafe { sys::X509_get_issuer_name(self.ptr) } as *mut _;
         X509Name { ptr, _owner: PhantomData }
     }
 
@@ -245,7 +247,8 @@ impl X509 {
     #[must_use]
     pub fn extension(&self, idx: usize) -> Option<X509Extension<'_>> {
         let idx_i32 = i32::try_from(idx).ok()?;
-        let ptr = unsafe { sys::X509_get_ext(self.ptr, idx_i32) };
+        // OpenSSL 4.x returns *const; cast is safe — borrowed, never mutated.
+        let ptr = unsafe { sys::X509_get_ext(self.ptr, idx_i32) } as *mut sys::X509_EXTENSION;
         if ptr.is_null() {
             None
         } else {
@@ -262,7 +265,7 @@ impl X509 {
         if idx < 0 {
             return None;
         }
-        let ptr = unsafe { sys::X509_get_ext(self.ptr, idx) };
+        let ptr = unsafe { sys::X509_get_ext(self.ptr, idx) } as *mut sys::X509_EXTENSION;
         if ptr.is_null() {
             None
         } else {
@@ -297,7 +300,8 @@ impl X509Name<'_> {
     #[must_use]
     pub fn entry(&self, idx: usize) -> Option<X509NameEntry<'_>> {
         let idx_i32 = i32::try_from(idx).ok()?;
-        let ptr = unsafe { sys::X509_NAME_get_entry(self.ptr, idx_i32) };
+        // OpenSSL 4.x returns *const; cast is safe — borrowed, never mutated.
+        let ptr = unsafe { sys::X509_NAME_get_entry(self.ptr, idx_i32) } as *mut sys::X509_NAME_ENTRY;
         if ptr.is_null() {
             None
         } else {

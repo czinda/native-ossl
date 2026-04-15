@@ -307,7 +307,10 @@ impl Drop for DigestCtx {
 
 // `EVP_MD_CTX` has no `up_ref` — it is `!Clone` and exclusively owned.
 // `Send` is safe because no thread-local state is stored in the context.
+// `Sync` is safe because Rust's &self/&mut self discipline prevents concurrent
+// mutation; read-only access from multiple threads is safe for EVP_MD_CTX.
 unsafe impl Send for DigestCtx {}
+unsafe impl Sync for DigestCtx {}
 
 impl DigestAlg {
     /// Create a new digest context initialised with this algorithm.

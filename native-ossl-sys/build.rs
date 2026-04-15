@@ -547,12 +547,26 @@ fn allow_x509_advanced_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "OCSP_BASICRESP_new",
         "OCSP_BASICRESP_free",
         "OCSP_basic_verify",
+        // SingleResponse / CERTID layer
+        "OCSP_CERTID_new",
+        "OCSP_CERTID_free",
+        "OCSP_CERTID_dup",
+        "OCSP_cert_to_id",
+        "OCSP_request_add0_id",
+        "OCSP_resp_count",
+        "OCSP_resp_get0",
+        "OCSP_resp_find",
+        "OCSP_resp_find_status",
+        "OCSP_single_get0_status",
+        "OCSP_check_validity",
     ] {
         b = b.allowlist_item(sym);
     }
     b.allowlist_type("OCSP_REQUEST")
         .allowlist_type("OCSP_RESPONSE")
         .allowlist_type("OCSP_BASICRESP")
+        .allowlist_type("OCSP_CERTID")
+        .allowlist_type("OCSP_SINGLERESP")
 }
 
 // ── Entry point ───────────────────────────────────────────────────────────────

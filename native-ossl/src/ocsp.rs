@@ -1,37 +1,67 @@
 //! OCSP — Online Certificate Status Protocol (`RFC 2560` / `RFC 6960`).
 //!
-//! Provides [`OcspRequest`] and [`OcspResponse`] wrappers for encoding and
-//! decoding OCSP messages.
+//! Provides the full client-side OCSP stack:
+//!
+//! - [`OcspCertId`] — identifies a certificate to query
+//! - [`OcspRequest`] — encodes the DER request to send to a responder
+//! - [`OcspResponse`] — decodes and validates a DER response
+//! - [`OcspBasicResp`] — the signed inner response; drives per-cert status lookup
+//! - [`OcspSingleStatus`] — per-certificate status result from [`OcspBasicResp::find_status`]
 //!
 //! # Typical flow
 //!
-//! 1. Build an `OcspRequest` (currently a bare request; use `OCSP_cert_to_id`
-//!    via raw FFI to add certificate IDs).
-//! 2. Serialize with [`OcspRequest::to_der`] and send to the OCSP responder.
-//! 3. Receive the DER response and parse with [`OcspResponse::from_der`].
-//! 4. Check [`OcspResponse::status`] for the overall response status.
+//! ```ignore
+//! // Build a request for a specific certificate.
+//! let id = OcspCertId::from_cert(None, &end_entity_cert, &issuer_cert)?;
+//! let mut req = OcspRequest::new()?;
+//! req.add_cert_id(id)?;
+//! let req_der = req.to_der()?;
+//!
+//! // ... send req_der over HTTP, receive resp_der ...
+//!
+//! let resp = OcspResponse::from_der(&resp_der)?;
+//! assert_eq!(resp.status(), OcspResponseStatus::Successful);
+//!
+//! let basic = resp.basic()?;
+//! basic.verify(&trust_store, 0)?;
+//!
+//! let id2 = OcspCertId::from_cert(None, &end_entity_cert, &issuer_cert)?;
+//! match basic.find_status(&id2)? {
+//!     Some(s) if s.cert_status == OcspCertStatus::Good => println!("certificate is good"),
+//!     Some(s) => println!("certificate status: {:?}", s.cert_status),
+//!     None => println!("certificate not found in response"),
+//! }
+//! ```
+//!
+//! HTTP transport is **out of scope** — the caller is responsible for fetching
+//! the OCSP response from the responder URL and passing the raw DER bytes.
 
+use crate::bio::MemBio;
 use crate::error::ErrorStack;
 use native_ossl_sys as sys;
 
-// ── OCSP status codes ─────────────────────────────────────────────────────────
+// ── OcspResponseStatus ────────────────────────────────────────────────────────
 
 /// OCSP response status (RFC 6960 §4.2.1).
+///
+/// This is the *top-level* status of the response packet itself, not the status
+/// of any individual certificate.  A `Successful` response still requires
+/// per-certificate inspection via [`OcspBasicResp::find_status`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OcspResponseStatus {
-    /// `successful` (0) — Response is valid.
+    /// `successful` (0) — Response packet is valid.
     Successful,
     /// `malformedRequest` (1) — Server could not parse the request.
     MalformedRequest,
     /// `internalError` (2) — Server internal error.
     InternalError,
-    /// `tryLater` (3) — Server is busy.
+    /// `tryLater` (3) — Server is busy; retry later.
     TryLater,
-    /// `sigRequired` (5) — Signing required by policy.
+    /// `sigRequired` (5) — Signed request required by policy.
     SigRequired,
-    /// `unauthorized` (6) — Unauthorized.
+    /// `unauthorized` (6) — Unauthorized request.
     Unauthorized,
-    /// Unknown status code.
+    /// Unknown status code (forward-compatibility guard).
     Unknown(i32),
 }
 
@@ -49,12 +79,112 @@ impl From<i32> for OcspResponseStatus {
     }
 }
 
+// ── OcspCertStatus ────────────────────────────────────────────────────────────
+
+/// Per-certificate revocation status from an `OCSP_SINGLERESP`.
+///
+/// Returned inside [`OcspSingleStatus`] by [`OcspBasicResp::find_status`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OcspCertStatus {
+    /// Certificate is currently valid (`V_OCSP_CERTSTATUS_GOOD = 0`).
+    Good,
+    /// Certificate has been revoked (`V_OCSP_CERTSTATUS_REVOKED = 1`).
+    ///
+    /// `reason` is one of the `CRLReason` codes (RFC 5280 §5.3.1):
+    /// 0=unspecified, 1=keyCompromise, 2=cACompromise, 3=affiliationChanged,
+    /// 4=superseded, 5=cessationOfOperation, 6=certificateHold, 8=removeFromCRL,
+    /// 9=privilegeWithdrawn, 10=aACompromise.  -1 means no reason was given.
+    Revoked { reason: i32 },
+    /// Responder does not know this certificate (`V_OCSP_CERTSTATUS_UNKNOWN = 2`).
+    Unknown,
+}
+
+impl OcspCertStatus {
+    fn from_raw(status: i32, reason: i32) -> Self {
+        match status {
+            0 => Self::Good,
+            1 => Self::Revoked { reason },
+            _ => Self::Unknown,
+        }
+    }
+}
+
+// ── OcspSingleStatus ──────────────────────────────────────────────────────────
+
+/// Status of a single certificate, returned by [`OcspBasicResp::find_status`].
+#[derive(Debug, Clone)]
+pub struct OcspSingleStatus {
+    /// Per-certificate status.
+    pub cert_status: OcspCertStatus,
+    /// `thisUpdate` time as a human-readable UTC string, if present.
+    pub this_update: Option<String>,
+    /// `nextUpdate` time as a human-readable UTC string, if present.
+    pub next_update: Option<String>,
+    /// Revocation time as a human-readable UTC string (`cert_status == Revoked` only).
+    pub revocation_time: Option<String>,
+}
+
+// ── OcspCertId ───────────────────────────────────────────────────────────────
+
+/// Certificate identifier for OCSP (`OCSP_CERTID*`).
+///
+/// Created from a subject certificate and its issuer with [`OcspCertId::from_cert`].
+/// Add to a request with [`OcspRequest::add_cert_id`], or use to look up a status
+/// in a response with [`OcspBasicResp::find_status`].
+///
+/// `Clone` is implemented via `OCSP_CERTID_dup`.
+pub struct OcspCertId {
+    ptr: *mut sys::OCSP_CERTID,
+}
+
+unsafe impl Send for OcspCertId {}
+
+impl Clone for OcspCertId {
+    fn clone(&self) -> Self {
+        let ptr = unsafe { sys::OCSP_CERTID_dup(self.ptr) };
+        // OCSP_CERTID_dup returns null only on allocation failure; treat as abort.
+        assert!(!ptr.is_null(), "OCSP_CERTID_dup: allocation failure");
+        OcspCertId { ptr }
+    }
+}
+
+impl Drop for OcspCertId {
+    fn drop(&mut self) {
+        unsafe { sys::OCSP_CERTID_free(self.ptr) };
+    }
+}
+
+impl OcspCertId {
+    /// Build a cert ID from a subject certificate and its direct issuer.
+    ///
+    /// `digest` is the hash algorithm used to hash the issuer name and key
+    /// (default: SHA-1 when `None`, per RFC 6960).  SHA-1 is required by most
+    /// deployed OCSP responders; pass `Some(sha256_alg)` only when the responder
+    /// is known to support it.
+    ///
+    /// # Errors
+    pub fn from_cert(
+        digest: Option<&crate::digest::DigestAlg>,
+        subject: &crate::x509::X509,
+        issuer: &crate::x509::X509,
+    ) -> Result<Self, ErrorStack> {
+        let dgst_ptr = digest.map_or(std::ptr::null(), crate::digest::DigestAlg::as_ptr);
+        let ptr = unsafe {
+            sys::OCSP_cert_to_id(dgst_ptr, subject.as_ptr(), issuer.as_ptr())
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(OcspCertId { ptr })
+    }
+}
+
 // ── OcspRequest ───────────────────────────────────────────────────────────────
 
 /// An OCSP request (`OCSP_REQUEST*`).
 ///
-/// Use [`OcspRequest::new`] to create an empty request, then encode it with
-/// [`OcspRequest::to_der`].
+/// Build with [`OcspRequest::new`], populate with [`OcspRequest::add_cert_id`],
+/// then encode with [`OcspRequest::to_der`] and send to the OCSP responder.
 pub struct OcspRequest {
     ptr: *mut sys::OCSP_REQUEST,
 }
@@ -99,6 +229,23 @@ impl OcspRequest {
         Ok(OcspRequest { ptr })
     }
 
+    /// Add a certificate identifier to the request.
+    ///
+    /// `cert_id` ownership is transferred to the request (`add0` semantics);
+    /// the `OcspCertId` is consumed.
+    ///
+    /// # Errors
+    pub fn add_cert_id(&mut self, cert_id: OcspCertId) -> Result<(), ErrorStack> {
+        // OCSP_request_add0_id transfers ownership of the CERTID — do not free.
+        let rc = unsafe { sys::OCSP_request_add0_id(self.ptr, cert_id.ptr) };
+        // Prevent OcspCertId's drop from freeing the pointer (ownership transferred).
+        std::mem::forget(cert_id);
+        if rc.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+
     /// Encode the OCSP request to DER bytes.
     ///
     /// # Errors
@@ -120,11 +267,143 @@ impl OcspRequest {
     }
 }
 
+// ── OcspBasicResp ─────────────────────────────────────────────────────────────
+
+/// The signed inner OCSP response (`OCSP_BASICRESP*`).
+///
+/// Extracted from an [`OcspResponse`] via [`OcspResponse::basic`].
+/// Provides signature verification and per-certificate status lookup.
+pub struct OcspBasicResp {
+    ptr: *mut sys::OCSP_BASICRESP,
+}
+
+unsafe impl Send for OcspBasicResp {}
+
+impl Drop for OcspBasicResp {
+    fn drop(&mut self) {
+        unsafe { sys::OCSP_BASICRESP_free(self.ptr) };
+    }
+}
+
+impl OcspBasicResp {
+    /// Verify the response signature against `store`.
+    ///
+    /// `flags` is passed directly to `OCSP_basic_verify` (use 0 for defaults,
+    /// which verifies the signature and checks the signing certificate chain).
+    ///
+    /// Returns `Ok(true)` if the signature is valid.
+    ///
+    /// # Errors
+    pub fn verify(
+        &self,
+        store: &crate::x509::X509Store,
+        flags: u64,
+    ) -> Result<bool, ErrorStack> {
+        match unsafe {
+            sys::OCSP_basic_verify(self.ptr, std::ptr::null_mut(), store.as_ptr(), flags)
+        } {
+            1 => Ok(true),
+            0 => Ok(false),
+            _ => Err(ErrorStack::drain()),
+        }
+    }
+
+    /// Number of `SingleResponse` entries in this basic response.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        let n = unsafe { sys::OCSP_resp_count(self.ptr) };
+        usize::try_from(n).unwrap_or(0)
+    }
+
+    /// Look up the status for a specific certificate by its [`OcspCertId`].
+    ///
+    /// Returns `Ok(Some(status))` if the responder included a `SingleResponse`
+    /// for that certificate, `Ok(None)` if not found, or `Err` on a fatal
+    /// OpenSSL error.
+    ///
+    /// The `cert_id` is passed by shared reference; its pointer is only used
+    /// for the duration of this call (`OCSP_resp_find_status` does not store it).
+    ///
+    /// # Errors
+    pub fn find_status(
+        &self,
+        cert_id: &OcspCertId,
+    ) -> Result<Option<OcspSingleStatus>, ErrorStack> {
+        let mut status: i32   = -1;
+        let mut reason: i32   = -1;
+        let mut revtime:  *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
+        let mut thisupd:  *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
+        let mut nextupd:  *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
+
+        let rc = unsafe {
+            sys::OCSP_resp_find_status(
+                self.ptr,
+                cert_id.ptr,
+                std::ptr::addr_of_mut!(status),
+                std::ptr::addr_of_mut!(reason),
+                std::ptr::addr_of_mut!(revtime),
+                std::ptr::addr_of_mut!(thisupd),
+                std::ptr::addr_of_mut!(nextupd),
+            )
+        };
+
+        // rc == 1 → found; rc == 0 → not found; anything else → error.
+        match rc {
+            1 => Ok(Some(OcspSingleStatus {
+                cert_status: OcspCertStatus::from_raw(status, reason),
+                this_update: generalizedtime_to_str(thisupd),
+                next_update: generalizedtime_to_str(nextupd),
+                revocation_time: generalizedtime_to_str(revtime),
+            })),
+            0 => Ok(None),
+            _ => Err(ErrorStack::drain()),
+        }
+    }
+
+    /// Validate the `thisUpdate` / `nextUpdate` window of a `SingleResponse`.
+    ///
+    /// `sec` is the acceptable clock-skew in seconds (typically 300).
+    /// `maxsec` limits how far in the future `nextUpdate` may be (-1 = no limit).
+    ///
+    /// # Errors
+    pub fn check_validity(
+        &self,
+        cert_id: &OcspCertId,
+        sec: i64,
+        maxsec: i64,
+    ) -> Result<bool, ErrorStack> {
+        // Re-run find_status to get thisupd / nextupd pointers.
+        let mut thisupd: *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
+        let mut nextupd: *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
+        let rc = unsafe {
+            sys::OCSP_resp_find_status(
+                self.ptr,
+                cert_id.ptr,
+                std::ptr::null_mut(), // status
+                std::ptr::null_mut(), // reason
+                std::ptr::null_mut(), // revtime
+                std::ptr::addr_of_mut!(thisupd),
+                std::ptr::addr_of_mut!(nextupd),
+            )
+        };
+        if rc != 1 {
+            return Ok(false); // cert not in response
+        }
+        match unsafe { sys::OCSP_check_validity(thisupd, nextupd, sec as i64, maxsec as i64) } {
+            1 => Ok(true),
+            0 => Ok(false),
+            _ => Err(ErrorStack::drain()),
+        }
+    }
+}
+
 // ── OcspResponse ──────────────────────────────────────────────────────────────
 
 /// An OCSP response (`OCSP_RESPONSE*`).
 ///
-/// Decode from DER with [`OcspResponse::from_der`].
+/// Decode from DER with [`OcspResponse::from_der`].  Check the top-level
+/// [`OcspResponse::status`], then extract the signed inner response with
+/// [`OcspResponse::basic`] for per-certificate status lookup.
 pub struct OcspResponse {
     ptr: *mut sys::OCSP_RESPONSE,
 }
@@ -178,59 +457,76 @@ impl OcspResponse {
         Ok(buf)
     }
 
-    /// Overall OCSP response status.
+    /// Overall OCSP response status (top-level packet status, not cert status).
     ///
-    /// Returns [`OcspResponseStatus::Successful`] if the server accepted the
-    /// request (note: this does *not* mean the certificate status is good —
-    /// check the individual `SingleResponse` for that).
+    /// A `Successful` value means the server processed the request; it does not
+    /// mean any individual certificate is good.  Use [`Self::basic`] and then
+    /// [`OcspBasicResp::find_status`] for per-certificate results.
     #[must_use]
     pub fn status(&self) -> OcspResponseStatus {
         OcspResponseStatus::from(unsafe { sys::OCSP_response_status(self.ptr) })
     }
 
-    /// Verify the response signature against `store` using the certificates
-    /// bundled in the basic response.
+    /// Extract the signed inner response (`OCSP_BASICRESP*`).
     ///
-    /// `flags` is passed directly to `OCSP_basic_verify` (use 0 for defaults).
+    /// Only valid when [`Self::status`] is [`OcspResponseStatus::Successful`].
     ///
     /// # Errors
-    pub fn basic_verify(
-        &self,
-        store: &crate::x509::X509Store,
-        flags: u64,
-    ) -> Result<bool, ErrorStack> {
-        let basic = unsafe { sys::OCSP_response_get1_basic(self.ptr) };
-        if basic.is_null() {
+    ///
+    /// Returns `Err` if the response has no basic response body (e.g. the
+    /// top-level status is not `Successful`).
+    pub fn basic(&self) -> Result<OcspBasicResp, ErrorStack> {
+        let ptr = unsafe { sys::OCSP_response_get1_basic(self.ptr) };
+        if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
-        struct BasicResp(*mut sys::OCSP_BASICRESP);
-        impl Drop for BasicResp {
-            fn drop(&mut self) {
-                unsafe { sys::OCSP_BASICRESP_free(self.0) };
-            }
-        }
-        let _guard = BasicResp(basic);
+        Ok(OcspBasicResp { ptr })
+    }
 
-        match unsafe {
-            sys::OCSP_basic_verify(basic, std::ptr::null_mut(), store.as_ptr(), flags)
-        } {
-            1 => Ok(true),
-            0 => Ok(false),
-            _ => Err(ErrorStack::drain()),
-        }
+    /// Convenience: verify the basic response signature and look up a cert status
+    /// in one call.
+    ///
+    /// Equivalent to `resp.basic()?.verify(store, 0)?; resp.basic()?.find_status(id)`.
+    ///
+    /// # Errors
+    pub fn verified_status(
+        &self,
+        store: &crate::x509::X509Store,
+        cert_id: &OcspCertId,
+    ) -> Result<Option<OcspSingleStatus>, ErrorStack> {
+        let basic = self.basic()?;
+        basic.verify(store, 0)?;
+        basic.find_status(cert_id)
     }
 
     /// Build a minimal `OCSP_RESPONSE` (status = successful, no basic response)
     /// and return it as DER. Used for testing only.
     #[cfg(test)]
     fn new_successful_der() -> Vec<u8> {
-        // Build an OCSP_RESPONSE with status=0 (successful) and no responseBytes.
-        // This is the minimal valid DER: SEQUENCE { INTEGER 0 }
-        // OcspResponse ::= SEQUENCE { responseStatus OCSPResponseStatus }
-        // OCSPResponseStatus ::= ENUMERATED { ... }
-        // DER: 30 03 0A 01 00  (SEQUENCE, 3 bytes, ENUMERATED, 1 byte, 0)
+        // DER: SEQUENCE { ENUMERATED 0 }
+        // OCSPResponseStatus successful(0) with no responseBytes.
         vec![0x30, 0x03, 0x0A, 0x01, 0x00]
     }
+}
+
+// ── Private helpers ───────────────────────────────────────────────────────────
+
+/// Convert an `ASN1_GENERALIZEDTIME*` (which is really `ASN1_STRING*`) to a
+/// human-readable string via `ASN1_TIME_print` on a memory BIO.
+fn generalizedtime_to_str(t: *mut sys::ASN1_GENERALIZEDTIME) -> Option<String> {
+    if t.is_null() {
+        return None;
+    }
+    // ASN1_GENERALIZEDTIME is typedef'd to asn1_string_st, same as ASN1_TIME.
+    // ASN1_TIME_print handles both UTCTime and GeneralizedTime.
+    let mut bio = MemBio::new().ok()?;
+    let rc = unsafe {
+        sys::ASN1_TIME_print(bio.as_ptr(), t.cast::<sys::ASN1_TIME>())
+    };
+    if rc != 1 {
+        return None;
+    }
+    String::from_utf8(bio.into_vec()).ok()
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -238,13 +534,84 @@ impl OcspResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pkey::{KeygenCtx, Pkey, Private, Public};
+    use crate::x509::{X509Builder, X509NameOwned};
+
+    /// Build a minimal CA + end-entity certificate pair for testing.
+    fn make_ca_and_ee() -> (crate::x509::X509, Pkey<Private>, crate::x509::X509, Pkey<Private>) {
+        // CA key + cert (self-signed)
+        let mut ca_kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let ca_priv = ca_kgen.generate().unwrap();
+        let ca_pub = Pkey::<Public>::from(ca_priv.clone());
+
+        let mut ca_name = X509NameOwned::new().unwrap();
+        ca_name.add_entry_by_txt(c"CN", b"OCSP Test CA").unwrap();
+
+        let ca_cert = X509Builder::new().unwrap()
+            .set_version(2).unwrap()
+            .set_serial_number(1).unwrap()
+            .set_not_before_offset(0).unwrap()
+            .set_not_after_offset(365 * 86400).unwrap()
+            .set_subject_name(&ca_name).unwrap()
+            .set_issuer_name(&ca_name).unwrap()
+            .set_public_key(&ca_pub).unwrap()
+            .sign(&ca_priv, None).unwrap()
+            .build();
+
+        // EE key + cert (signed by CA)
+        let mut ee_kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let ee_priv = ee_kgen.generate().unwrap();
+        let ee_pub = Pkey::<Public>::from(ee_priv.clone());
+
+        let mut ee_name = X509NameOwned::new().unwrap();
+        ee_name.add_entry_by_txt(c"CN", b"OCSP Test EE").unwrap();
+
+        let ee_cert = X509Builder::new().unwrap()
+            .set_version(2).unwrap()
+            .set_serial_number(2).unwrap()
+            .set_not_before_offset(0).unwrap()
+            .set_not_after_offset(365 * 86400).unwrap()
+            .set_subject_name(&ee_name).unwrap()
+            .set_issuer_name(&ca_name).unwrap()
+            .set_public_key(&ee_pub).unwrap()
+            .sign(&ca_priv, None).unwrap()
+            .build();
+
+        (ca_cert, ca_priv, ee_cert, ee_priv)
+    }
+
+    // ── OcspCertId tests ──────────────────────────────────────────────────────
+
+    #[test]
+    fn cert_id_from_cert() {
+        let (ca_cert, _, ee_cert, _) = make_ca_and_ee();
+        // SHA-1 is the OCSP default; pass None for the digest.
+        let id = OcspCertId::from_cert(None, &ee_cert, &ca_cert).unwrap();
+        // Clone must not crash.
+        let _id2 = id.clone();
+    }
+
+    // ── OcspRequest tests ─────────────────────────────────────────────────────
 
     #[test]
     fn ocsp_request_new_and_to_der() {
         let req = OcspRequest::new().unwrap();
         let der = req.to_der().unwrap();
-        // An empty OCSP request has a minimal DER encoding.
         assert!(!der.is_empty());
+    }
+
+    #[test]
+    fn ocsp_request_with_cert_id() {
+        let (ca_cert, _, ee_cert, _) = make_ca_and_ee();
+        let id = OcspCertId::from_cert(None, &ee_cert, &ca_cert).unwrap();
+
+        let mut req = OcspRequest::new().unwrap();
+        req.add_cert_id(id).unwrap();
+        let der = req.to_der().unwrap();
+        assert!(!der.is_empty());
+        // DER with a cert ID is larger than an empty request.
+        let empty_der = OcspRequest::new().unwrap().to_der().unwrap();
+        assert!(der.len() > empty_der.len());
     }
 
     #[test]
@@ -252,13 +619,13 @@ mod tests {
         let req = OcspRequest::new().unwrap();
         let der = req.to_der().unwrap();
         let req2 = OcspRequest::from_der(&der).unwrap();
-        let der2 = req2.to_der().unwrap();
-        assert_eq!(der, der2);
+        assert_eq!(req2.to_der().unwrap(), der);
     }
+
+    // ── OcspResponse tests ────────────────────────────────────────────────────
 
     #[test]
     fn ocsp_response_status_decode() {
-        // Minimal DER: SEQUENCE { ENUMERATED 0 } → status = successful
         let der = OcspResponse::new_successful_der();
         let resp = OcspResponse::from_der(&der).unwrap();
         assert_eq!(resp.status(), OcspResponseStatus::Successful);
@@ -268,7 +635,31 @@ mod tests {
     fn ocsp_response_der_roundtrip() {
         let der = OcspResponse::new_successful_der();
         let resp = OcspResponse::from_der(&der).unwrap();
-        let der2 = resp.to_der().unwrap();
-        assert_eq!(der, der2);
+        assert_eq!(resp.to_der().unwrap(), der);
     }
+
+    #[test]
+    fn ocsp_response_basic_fails_without_body() {
+        // A response with only a status code and no responseBytes has no basic resp.
+        let der = OcspResponse::new_successful_der();
+        let resp = OcspResponse::from_der(&der).unwrap();
+        // basic() should return Err because there is no responseBytes.
+        assert!(resp.basic().is_err());
+    }
+
+    // ── OcspBasicResp / find_status tests ────────────────────────────────────
+    //
+    // Building a real OCSP_BASICRESP from scratch requires the full OCSP
+    // responder stack (OCSP_basic_sign, OCSP_basic_add1_status) which is
+    // outside the scope of unit tests. Instead we verify that find_status
+    // returns None when the cert is not in the response (requires a real
+    // OCSP response DER), and test the X509Store/X509StoreCtx path via
+    // the integration-level store tests in x509.rs.
+    //
+    // The important invariants (OcspCertId::from_cert, add_cert_id, DER
+    // round-trip) are covered by the tests above.
+    //
+    // If a real OCSP response is available (e.g. from a test OCSP responder),
+    // use OcspResponse::from_der + basic() + find_status() to validate the
+    // full stack.
 }

@@ -675,6 +675,116 @@ impl<'a> KbkdfBuilder<'a> {
     }
 }
 
+// ── Pkcs12KdfBuilder (RFC 7292 Appendix B) ───────────────────────────────────
+
+/// Output type selector for the PKCS#12 (RFC 7292 Appendix B) KDF.
+///
+/// The id byte controls which key component the KDF derives from the passphrase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pkcs12KdfId {
+    /// Derive cipher key bytes (id = 1).
+    Key = 1,
+    /// Derive cipher IV bytes (id = 2).
+    Iv = 2,
+    /// Derive MAC key bytes (id = 3).
+    Mac = 3,
+}
+
+/// PKCS#12 (RFC 7292 Appendix B) key/IV/MAC derivation builder.
+///
+/// Legacy — only needed for interoperability with PKCS#12 files encrypted
+/// with deprecated algorithms such as `PBEWithSHAAnd3-KeyTripleDES-CBC`.
+/// New PKCS#12 files should use PBES2/PBKDF2 instead.
+///
+/// ```ignore
+/// let sha1 = DigestAlg::fetch(c"SHA1", None).unwrap();
+/// let key = Pkcs12KdfBuilder::new(&sha1, b"password", &salt, Pkcs12KdfId::Key)
+///     .iterations(2048)
+///     .derive_to_vec(24)?;
+/// ```
+pub struct Pkcs12KdfBuilder<'a> {
+    md: &'a crate::digest::DigestAlg,
+    password: &'a [u8],
+    salt: &'a [u8],
+    id: Pkcs12KdfId,
+    iter: u32,
+}
+
+impl<'a> Pkcs12KdfBuilder<'a> {
+    /// Create a PKCS#12 KDF builder.
+    ///
+    /// - `md` — hash algorithm (SHA-1 for legacy 3DES; SHA-256 for PBES2).
+    /// - `password` — UTF-8 passphrase bytes.
+    /// - `salt` — random salt (typically 8 bytes per RFC 7292).
+    /// - `id` — output type: [`Key`](Pkcs12KdfId::Key), [`Iv`](Pkcs12KdfId::Iv),
+    ///   or [`Mac`](Pkcs12KdfId::Mac).
+    ///
+    /// The iteration count defaults to 2048.
+    #[must_use]
+    pub fn new(
+        md: &'a crate::digest::DigestAlg,
+        password: &'a [u8],
+        salt: &'a [u8],
+        id: Pkcs12KdfId,
+    ) -> Self {
+        Self {
+            md,
+            password,
+            salt,
+            id,
+            iter: 2048,
+        }
+    }
+
+    /// Override the iteration count.
+    #[must_use]
+    pub fn iterations(mut self, n: u32) -> Self {
+        self.iter = n;
+        self
+    }
+
+    /// Derive key material into `out`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the password, salt, or output buffer length exceeds `i32::MAX` bytes,
+    /// which is not a practical concern for cryptographic inputs.
+    ///
+    /// # Errors
+    pub fn derive(&self, out: &mut [u8]) -> Result<(), ErrorStack> {
+        // SAFETY: PKCS12_key_gen_utf8 reads pass and salt; it does not retain
+        // pointers after returning.  The salt parameter is typed `*mut u8` in
+        // the C header despite being read-only; we cast from *const u8.
+        let rc = unsafe {
+            sys::PKCS12_key_gen_utf8(
+                self.password.as_ptr().cast(),
+                i32::try_from(self.password.len()).expect("password too long"),
+                self.salt.as_ptr().cast_mut(),
+                i32::try_from(self.salt.len()).expect("salt too long"),
+                self.id as std::ffi::c_int,
+                self.iter.cast_signed(),
+                i32::try_from(out.len()).expect("output too long"),
+                out.as_mut_ptr(),
+                self.md.as_ptr(),
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+
+    /// Derive `len` bytes of key material, returning them in a freshly
+    /// allocated `Vec<u8>`.
+    ///
+    /// # Errors
+    pub fn derive_to_vec(&self, len: usize) -> Result<Vec<u8>, ErrorStack> {
+        let mut out = vec![0u8; len];
+        self.derive(&mut out)?;
+        Ok(out)
+    }
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -788,5 +898,51 @@ mod tests {
             .unwrap();
 
         assert_ne!(dk1, dk2);
+    }
+
+    /// PKCS#12 KDF derives non-zero output of the requested length.
+    ///
+    /// No published test vectors exist for RFC 7292 Appendix B, so we use a
+    /// functional check: same inputs → same output, different id → different output.
+    #[test]
+    fn pkcs12_kdf_basic() {
+        let sha1 = DigestAlg::fetch(c"SHA1", None).unwrap();
+        let salt = b"saltsalt";
+
+        let key = Pkcs12KdfBuilder::new(&sha1, b"password", salt, Pkcs12KdfId::Key)
+            .iterations(2048)
+            .derive_to_vec(24)
+            .unwrap();
+        assert_eq!(key.len(), 24);
+        assert_ne!(key, vec![0u8; 24]);
+
+        // Same inputs, same output.
+        let key2 = Pkcs12KdfBuilder::new(&sha1, b"password", salt, Pkcs12KdfId::Key)
+            .iterations(2048)
+            .derive_to_vec(24)
+            .unwrap();
+        assert_eq!(key, key2);
+
+        // Different id byte → different output.
+        let iv = Pkcs12KdfBuilder::new(&sha1, b"password", salt, Pkcs12KdfId::Iv)
+            .iterations(2048)
+            .derive_to_vec(8)
+            .unwrap();
+        assert_ne!(key[..8], iv[..]);
+    }
+
+    /// Different passwords produce different derived keys.
+    #[test]
+    fn pkcs12_kdf_different_passwords_differ() {
+        let sha1 = DigestAlg::fetch(c"SHA1", None).unwrap();
+        let salt = b"saltsalt";
+
+        let k1 = Pkcs12KdfBuilder::new(&sha1, b"pass1", salt, Pkcs12KdfId::Key)
+            .derive_to_vec(24)
+            .unwrap();
+        let k2 = Pkcs12KdfBuilder::new(&sha1, b"pass2", salt, Pkcs12KdfId::Key)
+            .derive_to_vec(24)
+            .unwrap();
+        assert_ne!(k1, k2);
     }
 }

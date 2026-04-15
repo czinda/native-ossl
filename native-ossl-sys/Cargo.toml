@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2021"
 links   = "ssl"
 license = "Apache-2.0"
-
+description = "Native OpenSSL system bindings"
+repository = "https://codeberg.org/abbra/native-ossl"
 build = "build.rs"
 
 [features]

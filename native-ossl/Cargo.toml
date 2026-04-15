@@ -3,6 +3,8 @@ name    = "native-ossl"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
+description = "Native Rust idiomatic bindings to OpenSSL"
+repository = "https://codeberg.org/abbra/native-ossl"
 
 [features]
 # Enable the native_ossl::fips provider-internal APIs (vtable access, prov_ctx
@@ -11,7 +13,7 @@ license = "Apache-2.0"
 fips-provider = ["native-ossl-sys/fips-provider"]
 
 [dependencies]
-native-ossl-sys = { path = "../native-ossl-sys" }
+native-ossl-sys = { path = "../native-ossl-sys", version="0.1" }
 
 [dev-dependencies]
 hex = "0.4"

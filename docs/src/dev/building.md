@@ -94,15 +94,35 @@ sudo dnf install openssl-fips-provider
 openssl list -providers -provider fips
 ```
 
-Run FIPS-specific tests with the `fips` feature:
+Run FIPS-related tests:
 
 ```bash
-cargo test --features fips
+cargo test
 ```
 
-FIPS tests load a `LibCtx`, load the `fips` and `base` providers, and fetch
-algorithms from that isolated context. They are skipped if the FIPS provider is
+No feature flag is required. FIPS tests load a `LibCtx`, load the `fips` and
+`base` providers, and fetch algorithms from that isolated context. They call
+`fips::is_running` at runtime and skip themselves if the FIPS provider is
 not installed.
+
+### The `fips-provider` Feature
+
+The `fips-provider` Cargo feature is only for code that **implements** a FIPS
+provider from Rust — accessing OpenSSL's internal provider vtable, `PROV_CTX`
+helpers, and related non-public APIs. It is unrelated to running in FIPS mode.
+Ordinary application code does not need this feature; `fips::is_running()` is
+always available without it.
+
+```bash
+cargo build --features fips-provider
+```
+
+This feature currently has no implemented effect beyond its declaration. Full
+implementation requires non-public OpenSSL headers that are not present in a
+standard installed package. A future `OPENSSL_SOURCE_DIR` environment variable
+will point the build system to the OpenSSL source tree so that `build.rs` can
+include headers such as `crypto/evp.h`, `prov/provider_ctx.h`, and
+`internal/provider.h` during bindgen.
 
 ## OpenSSL 4.0 Version-Gated Features
 
@@ -197,11 +217,10 @@ system OpenSSL installation.
 A release-ready state requires:
 
 ```bash
-cargo fmt --all --check                 # formatting
+cargo fmt --all --check                    # formatting
 cargo clippy --all-targets -- -D warnings  # lints
-cargo test --all                        # tests
-cargo test --all --features fips        # FIPS tests (if provider installed)
-cargo doc --no-deps                     # documentation compiles
+cargo test --all                           # tests (FIPS skipped if provider absent)
+cargo doc --no-deps                        # documentation compiles
 ```
 
 All of these must pass with zero warnings.

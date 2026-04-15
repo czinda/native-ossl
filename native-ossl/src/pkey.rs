@@ -277,6 +277,80 @@ impl Pkey<Private> {
         Ok(unsafe { Pkey::from_ptr(ptr) })
     }
 
+    /// Load a private key from passphrase-encrypted PEM.
+    ///
+    /// Passes `passphrase` directly to `PEM_read_bio_PrivateKey` via a
+    /// `pem_password_cb`.  Returns `Err` if the key cannot be decrypted or
+    /// the PEM is malformed.  For unencrypted PEM use [`from_pem`](Self::from_pem).
+    ///
+    /// # Errors
+    pub fn from_pem_passphrase(pem: &[u8], passphrase: &[u8]) -> Result<Self, ErrorStack> {
+        extern "C" fn passwd_cb(
+            buf: *mut std::ffi::c_char,
+            size: std::ffi::c_int,
+            _rwflag: std::ffi::c_int,
+            u: *mut std::ffi::c_void,
+        ) -> std::ffi::c_int {
+            // SAFETY: `u` is `&pw` where `pw: &[u8]` lives on the caller's stack.
+            let pw: &[u8] = unsafe { *(u as *const &[u8]) };
+            // size is the callback buffer capacity; it is always > 0 per the C contract.
+            let max_len = usize::try_from(size).unwrap_or(0);
+            let n = pw.len().min(max_len);
+            unsafe { std::ptr::copy_nonoverlapping(pw.as_ptr(), buf.cast::<u8>(), n) };
+            // n <= max_len == size (as usize), so n fits in i32.
+            i32::try_from(n).unwrap()
+        }
+        let bio = MemBioBuf::new(pem)?;
+        let pw: &[u8] = passphrase;
+        let ptr = unsafe {
+            sys::PEM_read_bio_PrivateKey(
+                bio.as_ptr(),
+                std::ptr::null_mut(),
+                Some(passwd_cb),
+                std::ptr::addr_of!(pw).cast::<std::ffi::c_void>().cast_mut(),
+            )
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(unsafe { Pkey::from_ptr(ptr) })
+    }
+
+    /// Serialise the private key as passphrase-encrypted PKCS#8 PEM
+    /// (`BEGIN ENCRYPTED PRIVATE KEY`).
+    ///
+    /// `cipher` controls the wrapping algorithm
+    /// (e.g. `CipherAlg::fetch(c"AES-256-CBC", None)`).
+    /// The passphrase is passed directly to OpenSSL via `kstr`/`klen`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `passphrase` is longer than `i32::MAX` bytes.
+    ///
+    /// # Errors
+    pub fn to_pem_encrypted(
+        &self,
+        cipher: &crate::cipher::CipherAlg,
+        passphrase: &[u8],
+    ) -> Result<Vec<u8>, ErrorStack> {
+        let mut bio = MemBio::new()?;
+        let rc = unsafe {
+            sys::PEM_write_bio_PKCS8PrivateKey(
+                bio.as_ptr(),
+                self.ptr,
+                cipher.as_ptr(),
+                passphrase.as_ptr().cast(),
+                i32::try_from(passphrase.len()).expect("passphrase too long"),
+                None,
+                std::ptr::null_mut(),
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(bio.into_vec())
+    }
+
     /// Serialise the private key as unencrypted PKCS#8 DER
     /// (`PrivateKeyInfo` / `OneAsymmetricKey`, RFC 5958).
     ///
@@ -1832,6 +1906,31 @@ mod tests {
 
         let mut alg = SigAlg::fetch(c"ED25519", None).unwrap();
         let _verifier = MessageVerifier::new(&pub_key, &mut alg, None).unwrap();
+    }
+
+    /// Encrypted PEM round-trip: generate → `to_pem_encrypted` → `from_pem_passphrase`.
+    #[test]
+    fn encrypted_pem_round_trip() {
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let key = kgen.generate().unwrap();
+
+        let cipher = crate::cipher::CipherAlg::fetch(c"AES-256-CBC", None).unwrap();
+        let pem = key.to_pem_encrypted(&cipher, b"s3cret").unwrap();
+        assert!(pem.starts_with(b"-----BEGIN ENCRYPTED PRIVATE KEY-----"));
+
+        let key2 = Pkey::<Private>::from_pem_passphrase(&pem, b"s3cret").unwrap();
+        assert!(key.public_eq(&key2));
+    }
+
+    /// Wrong passphrase must return an error, not silently load a garbage key.
+    #[test]
+    fn encrypted_pem_wrong_passphrase_fails() {
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let key = kgen.generate().unwrap();
+
+        let cipher = crate::cipher::CipherAlg::fetch(c"AES-256-CBC", None).unwrap();
+        let pem = key.to_pem_encrypted(&cipher, b"correct").unwrap();
+        assert!(Pkey::<Private>::from_pem_passphrase(&pem, b"wrong").is_err());
     }
 
     /// PKCS#8 DER round-trip: generate → `to_pkcs8_der` → `from_der`.

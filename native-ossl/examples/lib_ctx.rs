@@ -4,7 +4,7 @@
 //! without affecting the process-wide default context. This is useful for
 //! FIPS isolation or for loading a custom provider alongside the built-in one.
 //!
-//! Run with: cargo run --example lib_ctx -p native-ossl
+//! Run with: `cargo run --example lib_ctx -p native-ossl`
 
 use native_ossl::digest::DigestAlg;
 use native_ossl::lib_ctx::LibCtx;

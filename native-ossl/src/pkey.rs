@@ -654,3 +654,146 @@ impl Drop for DeriveCtx {
     }
 }
 
+// ── PkeyEncryptCtx / PkeyDecryptCtx ──────────────────────────────────────────
+
+/// RSA asymmetric encryption context.
+pub struct PkeyEncryptCtx {
+    ptr: *mut sys::EVP_PKEY_CTX,
+}
+
+impl PkeyEncryptCtx {
+    /// Create an encryption context from a public key.
+    ///
+    /// `params` is applied immediately after init if `Some`.  Typical use:
+    /// ```ignore
+    /// let oaep = ParamBuilder::new()?.push_utf8_string(c"pad-mode", c"oaep")?.build()?;
+    /// let ctx = PkeyEncryptCtx::new(&pub_key, Some(&oaep))?;
+    /// ```
+    ///
+    /// # Errors
+    pub fn new(key: &Pkey<Public>, params: Option<&crate::params::Params<'_>>) -> Result<Self, ErrorStack> {
+        let ptr = unsafe {
+            sys::EVP_PKEY_CTX_new_from_pkey(std::ptr::null_mut(), key.ptr, std::ptr::null())
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        crate::ossl_call!(sys::EVP_PKEY_encrypt_init(ptr)).map_err(|e| {
+            unsafe { sys::EVP_PKEY_CTX_free(ptr) };
+            e
+        })?;
+        let ctx = PkeyEncryptCtx { ptr };
+        if let Some(p) = params {
+            crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(ctx.ptr, p.as_ptr()))
+                .map_err(|e| { unsafe { sys::EVP_PKEY_CTX_free(ptr) }; e })?;
+        }
+        Ok(ctx)
+    }
+
+    /// Configure parameters (e.g. RSA padding mode).
+    ///
+    /// # Errors
+    pub fn set_params(&mut self, params: &crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(self.ptr, params.as_ptr()))
+    }
+
+    /// Encrypt `plaintext` into `ciphertext`.
+    ///
+    /// Returns the number of bytes written.
+    ///
+    /// # Errors
+    pub fn encrypt(&mut self, plaintext: &[u8], ciphertext: &mut [u8]) -> Result<usize, ErrorStack> {
+        let mut outlen = ciphertext.len();
+        crate::ossl_call!(sys::EVP_PKEY_encrypt(
+            self.ptr,
+            ciphertext.as_mut_ptr(),
+            std::ptr::addr_of_mut!(outlen),
+            plaintext.as_ptr(),
+            plaintext.len()
+        ))?;
+        Ok(outlen)
+    }
+
+    /// Query the ciphertext length for a given plaintext length.
+    ///
+    /// # Errors
+    pub fn encrypt_len(&mut self, plaintext_len: usize) -> Result<usize, ErrorStack> {
+        let mut outlen: usize = 0;
+        crate::ossl_call!(sys::EVP_PKEY_encrypt(
+            self.ptr,
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(outlen),
+            std::ptr::null(),
+            plaintext_len
+        ))?;
+        Ok(outlen)
+    }
+}
+
+impl Drop for PkeyEncryptCtx {
+    fn drop(&mut self) {
+        unsafe { sys::EVP_PKEY_CTX_free(self.ptr) };
+    }
+}
+
+/// RSA asymmetric decryption context.
+pub struct PkeyDecryptCtx {
+    ptr: *mut sys::EVP_PKEY_CTX,
+}
+
+impl PkeyDecryptCtx {
+    /// Create a decryption context from a private key.
+    ///
+    /// `params` is applied immediately after init if `Some`.
+    ///
+    /// # Errors
+    pub fn new(key: &Pkey<Private>, params: Option<&crate::params::Params<'_>>) -> Result<Self, ErrorStack> {
+        let ptr = unsafe {
+            sys::EVP_PKEY_CTX_new_from_pkey(std::ptr::null_mut(), key.ptr, std::ptr::null())
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        crate::ossl_call!(sys::EVP_PKEY_decrypt_init(ptr)).map_err(|e| {
+            unsafe { sys::EVP_PKEY_CTX_free(ptr) };
+            e
+        })?;
+        let ctx = PkeyDecryptCtx { ptr };
+        if let Some(p) = params {
+            crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(ctx.ptr, p.as_ptr()))
+                .map_err(|e| { unsafe { sys::EVP_PKEY_CTX_free(ptr) }; e })?;
+        }
+        Ok(ctx)
+    }
+
+    /// Configure parameters.
+    ///
+    /// # Errors
+    pub fn set_params(&mut self, params: &crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(self.ptr, params.as_ptr()))
+    }
+
+    /// Decrypt `ciphertext` into `plaintext`.
+    ///
+    /// Returns the number of bytes written.
+    ///
+    /// # Errors
+    pub fn decrypt(&mut self, ciphertext: &[u8], plaintext: &mut [u8]) -> Result<usize, ErrorStack> {
+        let mut outlen = plaintext.len();
+        crate::ossl_call!(sys::EVP_PKEY_decrypt(
+            self.ptr,
+            plaintext.as_mut_ptr(),
+            std::ptr::addr_of_mut!(outlen),
+            ciphertext.as_ptr(),
+            ciphertext.len()
+        ))?;
+        Ok(outlen)
+    }
+}
+
+impl Drop for PkeyDecryptCtx {
+    fn drop(&mut self) {
+        unsafe { sys::EVP_PKEY_CTX_free(self.ptr) };
+    }
+}
+

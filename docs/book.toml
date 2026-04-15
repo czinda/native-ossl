@@ -1,0 +1,25 @@
+[book]
+title = "native-ossl"
+authors = ["Alexander Bokovoy"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+no-section-label = true
+git-repository-url = ""
+additional-css = ["theme/native-ossl.css"]
+default-theme = "light"
+preferred-dark-theme = "navy"
+additional-js = ["mermaid.min.js", "mermaid-init.js"]
+
+[output.rustdoc]
+command = "python3 ../../scripts/mdbook-copy-api.py"
+
+[preprocessor]
+
+[preprocessor.mermaid]
+command = "mdbook-mermaid"
+

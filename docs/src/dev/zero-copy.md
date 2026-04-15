@@ -17,6 +17,8 @@ caller-provided memory with no intermediate allocation.
 |-----|-----------|-----------|
 | `DigestCtx::update(data)` | `EVP_DigestUpdate` | read from caller |
 | `DigestCtx::finish(out)` | `EVP_DigestFinal_ex` | write into caller |
+| `DigestCtx::serialize(out)` [^ossl400] | `EVP_MD_CTX_serialize` | write into caller |
+| `DigestCtx::deserialize(data)` [^ossl400] | `EVP_MD_CTX_deserialize` | read from caller |
 | `DigestAlg::digest(data, out)` | `EVP_Digest` | both |
 | `CipherCtx::update(input, output)` | `EVP_Encrypt/DecryptUpdate` | both |
 | `CipherCtx::finalize(output)` | `EVP_Encrypt/DecryptFinal_ex` | write into caller |
@@ -87,6 +89,8 @@ path always exists alongside them.
 > `BIGNUM` internally. The wrapper converts it to a `Vec<u8>` and frees the
 > `BIGNUM`. Use `get_octet_string` for raw byte fields that do not need
 > BIGNUM semantics; that call is zero-copy.
+
+[^ossl400]: Only compiled when `#[cfg(ossl400)]` is active (OpenSSL >= 4.0). See [cfg propagation](#cfg-propagation-ossl400) below.
 
 ## PEM I/O — `MemBio` and `MemBioBuf`
 
@@ -177,6 +181,32 @@ pub fn from_der(der: &[u8]) -> Result<Self, ErrorStack> {
 
 The external `der` reference is not mutated. Use separate calls to `from_der` with
 sub-slices if you need to parse multiple sequential DER objects.
+
+## cfg Propagation — `ossl400`
+
+Some zero-copy APIs (currently `DigestCtx::serialize` and `DigestCtx::deserialize`)
+are only available when the crate is built against OpenSSL >= 4.0. They are
+compiled conditionally behind `#[cfg(ossl400)]`.
+
+The `ossl400` flag is propagated through two build scripts:
+
+1. **`native-ossl-sys/build.rs`** — the `OsslCallbacks::int_macro` hook reads
+   `OPENSSL_VERSION_NUMBER`. When the value is `>= 0x4000_0000`, it emits:
+   ```text
+   cargo::rustc-cfg=ossl400
+   cargo::metadata=OSSL400=1
+   ```
+   The `cargo::metadata` line, combined with `links = "ssl"` in `native-ossl-sys/Cargo.toml`,
+   causes Cargo to expose the value to dependent crates as the `DEP_SSL_OSSL400`
+   environment variable.
+
+2. **`native-ossl/build.rs`** — reads `DEP_SSL_OSSL400`. If present, emits
+   `cargo::rustc-cfg=ossl400` for the `native-ossl` crate. Also unconditionally
+   emits `cargo::rustc-check-cfg=cfg(ossl400)` so the `unexpected_cfgs` lint is
+   satisfied whether or not OpenSSL 4.0 is installed.
+
+Call sites guarded by `#[cfg(ossl400)]` compile to nothing on OpenSSL 3.x with
+no stub or runtime check needed.
 
 ## What Zero-Copy Cannot Cover
 

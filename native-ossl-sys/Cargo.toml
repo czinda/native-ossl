@@ -3,6 +3,7 @@ name    = "native-ossl-sys"
 version = "0.1.0"
 edition = "2021"
 links   = "ssl"
+license = "Apache-2.0"
 
 build = "build.rs"
 

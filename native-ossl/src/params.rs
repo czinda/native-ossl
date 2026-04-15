@@ -76,8 +76,18 @@ unsafe impl Sync for Params<'_> {}
 /// ```
 pub struct ParamBuilder<'a> {
     ptr: *mut sys::OSSL_PARAM_BLD,
+    /// BIGNUMs pushed via `push_bn` that must remain alive until `build()`.
+    ///
+    /// `OSSL_PARAM_BLD_push_BN` stores a *pointer* to the BIGNUM internally;
+    /// the actual copy into the `OSSL_PARAM` array happens only in
+    /// `OSSL_PARAM_BLD_to_param`.  We must therefore keep each BIGNUM alive
+    /// until after `build()` completes.
+    bns: Vec<*mut sys::BIGNUM>,
     _lifetime: PhantomData<&'a [u8]>,
 }
+
+// SAFETY: BIGNUM pointers are not shared; we control their lifetime.
+unsafe impl Send for ParamBuilder<'_> {}
 
 impl<'a> ParamBuilder<'a> {
     /// Create a new empty builder.
@@ -92,6 +102,7 @@ impl<'a> ParamBuilder<'a> {
         }
         Ok(ParamBuilder {
             ptr,
+            bns: Vec::new(),
             _lifetime: PhantomData,
         })
     }
@@ -193,10 +204,16 @@ impl<'a> ParamBuilder<'a> {
             )
         };
         if rc != 1 {
+            // `self` drops here, running Drop (frees builder + BIGNUMs).
             return Err(ErrorStack::drain());
         }
+        // Transfer both `ptr` and `bns` into the new lifetime-narrowed builder.
+        // Use ManuallyDrop so the Drop impl of `self` does not run a second free.
+        let md = std::mem::ManuallyDrop::new(self);
         Ok(ParamBuilder {
-            ptr: self.ptr,
+            ptr: md.ptr,
+            // SAFETY: we are the sole owner; md's Drop will not run.
+            bns: unsafe { ptr::read(&raw const md.bns) },
             _lifetime: PhantomData,
         })
     }
@@ -247,28 +264,36 @@ impl<'a> ParamBuilder<'a> {
     /// builder.  The `BIGNUM` is copied into the builder's internal storage so
     /// the caller's slice is not referenced after this call returns.
     ///
+    /// # Panics
+    ///
+    /// Panics if `bigendian_bytes` is longer than `i32::MAX` bytes, which is
+    /// not a practical concern for key material.
+    ///
     /// # Errors
     ///
     /// Returns `Err` if the allocation fails or the push fails.
-    pub fn push_bn(self, key: &CStr, bigendian_bytes: &[u8]) -> Result<Self, ErrorStack> {
+    pub fn push_bn(mut self, key: &CStr, bigendian_bytes: &[u8]) -> Result<Self, ErrorStack> {
         // BN_bin2bn converts big-endian bytes into a newly allocated BIGNUM.
         let bn = unsafe {
             sys::BN_bin2bn(
                 bigendian_bytes.as_ptr(),
                 // len is int in C; values >2 GiB are pathological for key material.
-                bigendian_bytes.len() as std::os::raw::c_int,
+                i32::try_from(bigendian_bytes.len()).expect("BN too large"),
                 ptr::null_mut(),
             )
         };
         if bn.is_null() {
             return Err(ErrorStack::drain());
         }
-        // OSSL_PARAM_BLD_push_BN copies the BIGNUM value; free our temporary.
+        // OSSL_PARAM_BLD_push_BN stores a *pointer* to the BIGNUM; the actual
+        // copy into the OSSL_PARAM array is deferred to OSSL_PARAM_BLD_to_param.
+        // Keep the BIGNUM alive in `self.bns` until `build()` completes.
         let rc = unsafe { sys::OSSL_PARAM_BLD_push_BN(self.ptr, key.as_ptr(), bn) };
-        unsafe { sys::BN_free(bn) };
         if rc != 1 {
+            unsafe { sys::BN_free(bn) };
             return Err(ErrorStack::drain());
         }
+        self.bns.push(bn);
         Ok(self)
     }
 
@@ -281,14 +306,19 @@ impl<'a> ParamBuilder<'a> {
     ///
     /// Returns `Err` if `OSSL_PARAM_BLD_to_param` fails.
     pub fn build(self) -> Result<Params<'a>, ErrorStack> {
-        // Take ownership of the raw pointer and prevent Drop from running,
-        // so we control the exact point at which OSSL_PARAM_BLD_free is called.
+        // Take ownership of the raw pointers and prevent Drop from running,
+        // so we control the exact point at which cleanup happens.
         let builder_ptr = self.ptr;
+        let bns = unsafe { ptr::read(&raw const self.bns) };
         std::mem::forget(self);
 
         let param_ptr = unsafe { sys::OSSL_PARAM_BLD_to_param(builder_ptr) };
-        // Always free the builder — the OSSL_PARAM array is independent.
+        // Free the builder — the OSSL_PARAM array is independent of it.
         unsafe { sys::OSSL_PARAM_BLD_free(builder_ptr) };
+        // Now that to_param has copied all BIGNUM values, free the temporaries.
+        for bn in bns {
+            unsafe { sys::BN_free(bn) };
+        }
 
         if param_ptr.is_null() {
             return Err(ErrorStack::drain());
@@ -305,6 +335,9 @@ impl Drop for ParamBuilder<'_> {
         if !self.ptr.is_null() {
             unsafe { sys::OSSL_PARAM_BLD_free(self.ptr) };
         }
+        for bn in self.bns.drain(..) {
+            unsafe { sys::BN_free(bn) };
+        }
     }
 }
 
@@ -316,7 +349,7 @@ impl Bn {
     /// Convert this `BIGNUM` to a big-endian byte vector.
     fn to_bigendian_vec(&self) -> Vec<u8> {
         let nbits = unsafe { sys::BN_num_bits(self.0) };
-        let nbytes = (nbits as usize + 7) / 8;
+        let nbytes = usize::try_from(nbits).unwrap_or(0).div_ceil(8);
         if nbytes == 0 {
             return Vec::new();
         }
@@ -335,7 +368,7 @@ impl Drop for Bn {
 
 // ── Params — getters and ownership transfer ───────────────────────────────────
 
-impl<'a> Params<'a> {
+impl Params<'_> {
     /// Adopt an OpenSSL-allocated `OSSL_PARAM` array, taking ownership.
     ///
     /// The array will be freed with `OSSL_PARAM_free` on drop.  Use this to

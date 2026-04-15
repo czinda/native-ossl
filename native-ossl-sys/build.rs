@@ -15,6 +15,13 @@ impl ParseCallbacks for OsslCallbacks {
                 "native-ossl requires OpenSSL >= 3.5.0; \
                  found OPENSSL_VERSION_NUMBER = {value:#010x}"
             );
+            // Emit version-gating cfg flags for API additions in later major releases.
+            // 4.0.0 = 0x4000_0000 — EVP_MD_CTX_serialize/deserialize
+            if value >= 0x4000_0000 {
+                println!("cargo::rustc-cfg=ossl400");
+                // Propagate to dependents via DEP_SSL_OSSL400 env var.
+                println!("cargo::metadata=OSSL400=1");
+            }
         }
         None
     }
@@ -138,6 +145,9 @@ fn allow_digest_cipher_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "EVP_DigestFinalXOF",
         "EVP_Digest",
         "EVP_MD_CTX_get0_md",
+        // Available in OpenSSL >= 4.0.0; guarded by #[cfg(ossl400)] in native-ossl.
+        "EVP_MD_CTX_serialize",
+        "EVP_MD_CTX_deserialize",
     ] {
         b = b.allowlist_item(sym);
     }
@@ -444,6 +454,8 @@ fn main() {
     println!("cargo:rustc-link-lib=ssl");
     println!("cargo:rustc-link-lib=crypto");
     println!("cargo:rerun-if-changed=build.rs");
+    // Declare the cfg flags emitted by int_macro so rustc doesn't warn on them.
+    println!("cargo::rustc-check-cfg=cfg(ossl400)");
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR not set"));
 

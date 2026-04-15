@@ -174,6 +174,71 @@ impl DigestCtx {
         Ok(DigestCtx { ptr: new_ctx })
     }
 
+    /// Query the byte count needed to serialise this context's mid-stream state.
+    ///
+    /// Calls `EVP_MD_CTX_serialize` with a null output pointer; the provider
+    /// writes the required size to `*outlen` and returns 1.
+    ///
+    /// Only available when built against OpenSSL ≥ 4.0.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the algorithm or provider does not support serialisation.
+    #[cfg(ossl400)]
+    pub fn serialize_size(&self) -> Result<usize, ErrorStack> {
+        let mut outlen: usize = 0;
+        crate::ossl_call!(sys::EVP_MD_CTX_serialize(
+            self.ptr,
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(outlen)
+        ))?;
+        Ok(outlen)
+    }
+
+    /// Serialise the current mid-stream hash state into `out`.
+    ///
+    /// `out.len()` must be ≥ `serialize_size()`.  Returns the number of bytes
+    /// written.  The serialised bytes can be passed to `deserialize()` on a
+    /// freshly initialised context to restore the exact mid-stream state.
+    ///
+    /// Only available when built against OpenSSL ≥ 4.0.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if serialisation fails (e.g. buffer too small, or
+    /// algorithm does not support serialisation).
+    #[cfg(ossl400)]
+    pub fn serialize(&self, out: &mut [u8]) -> Result<usize, ErrorStack> {
+        let mut outlen: usize = out.len();
+        crate::ossl_call!(sys::EVP_MD_CTX_serialize(
+            self.ptr,
+            out.as_mut_ptr(),
+            std::ptr::addr_of_mut!(outlen)
+        ))?;
+        Ok(outlen)
+    }
+
+    /// Restore mid-stream hash state from bytes produced by `serialize()`.
+    ///
+    /// The context must already be initialised with the same algorithm before
+    /// calling `deserialize()`.  After a successful call the context is in
+    /// exactly the same state as when `serialize()` was called.
+    ///
+    /// Only available when built against OpenSSL ≥ 4.0.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the data is malformed or the algorithm does not
+    /// support deserialisation.
+    #[cfg(ossl400)]
+    pub fn deserialize(&mut self, data: &[u8]) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_MD_CTX_deserialize(
+            self.ptr,
+            data.as_ptr(),
+            data.len()
+        ))
+    }
+
     /// Construct a `DigestCtx` from a raw, owned `EVP_MD_CTX*`.
     ///
     /// # Safety
@@ -329,5 +394,67 @@ mod tests {
 
         // Different suffixes → different digests.
         assert_ne!(out_a, out_b);
+    }
+
+    /// Verify that serialize/deserialize round-trip preserves mid-stream state.
+    ///
+    /// Strategy: hash "hello" in context A, serialize, restore into context B,
+    /// then append " world" in both and confirm identical final digests.
+    #[cfg(ossl400)]
+    #[test]
+    fn serialize_deserialize_roundtrip() {
+        let alg = DigestAlg::fetch(c"SHA2-256", None).unwrap();
+
+        let mut ctx_a = alg.new_context().unwrap();
+        ctx_a.update(b"hello").unwrap();
+
+        // Query then serialize mid-stream state.
+        let size = ctx_a.serialize_size().unwrap();
+        assert!(size > 0, "serialized state must be non-empty");
+
+        let mut state = vec![0u8; size];
+        let written = ctx_a.serialize(&mut state).unwrap();
+        assert_eq!(written, size, "serialize wrote unexpected byte count");
+
+        // Finish context A normally.
+        ctx_a.update(b" world").unwrap();
+        let mut out_a = [0u8; 32];
+        ctx_a.finish(&mut out_a).unwrap();
+
+        // Restore mid-stream state into context B, finish identically.
+        let mut ctx_b = alg.new_context().unwrap();
+        ctx_b.deserialize(&state).unwrap();
+        ctx_b.update(b" world").unwrap();
+        let mut out_b = [0u8; 32];
+        ctx_b.finish(&mut out_b).unwrap();
+
+        assert_eq!(out_a, out_b, "restored context produced different digest");
+    }
+
+    /// Changing the suffix after restore produces a different digest.
+    #[cfg(ossl400)]
+    #[test]
+    fn serialize_different_suffix_differs() {
+        let alg = DigestAlg::fetch(c"SHA2-256", None).unwrap();
+        let mut ctx = alg.new_context().unwrap();
+        ctx.update(b"hello").unwrap();
+
+        let size = ctx.serialize_size().unwrap();
+        let mut state = vec![0u8; size];
+        ctx.serialize(&mut state).unwrap();
+
+        let mut ctx_a = alg.new_context().unwrap();
+        ctx_a.deserialize(&state).unwrap();
+        ctx_a.update(b" world").unwrap();
+        let mut out_a = [0u8; 32];
+        ctx_a.finish(&mut out_a).unwrap();
+
+        let mut ctx_b = alg.new_context().unwrap();
+        ctx_b.deserialize(&state).unwrap();
+        ctx_b.update(b" WORLD").unwrap();
+        let mut out_b = [0u8; 32];
+        ctx_b.finish(&mut out_b).unwrap();
+
+        assert_ne!(out_a, out_b, "different suffixes must produce different digests");
     }
 }

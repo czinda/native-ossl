@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-Install OpenSSL development headers (3.5.0 or later):
+Install OpenSSL development headers (3.0.7 or later):
 
 ```bash
 # Fedora / RHEL
@@ -20,7 +20,7 @@ Verify the version:
 
 ```bash
 pkg-config --modversion openssl
-# must print 3.5.0 or later
+# must print 3.0.7 or later
 ```
 
 ## Adding the dependency

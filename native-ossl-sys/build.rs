@@ -128,6 +128,12 @@ fn allow_error_param_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "OSSL_PARAM_locate",
         "OPENSSL_cleanse",
         "CRYPTO_memcmp",
+        // encrypted PEM write
+        "PEM_write_bio_PKCS8PrivateKey",
+        // unencrypted PKCS#8 DER export
+        "i2d_PKCS8PrivateKeyInfo_bio",
+        // PKCS#12 RFC 7292 Appendix B KDF
+        "PKCS12_key_gen_utf8",
     ] {
         b = b.allowlist_item(sym);
     }

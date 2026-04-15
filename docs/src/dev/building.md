@@ -16,7 +16,7 @@ brew install openssl@3
 export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig"
 ```
 
-Verify the version (3.5.0 or later required):
+Verify the version (3.0.7 or later required):
 
 ```bash
 pkg-config --modversion openssl
@@ -113,36 +113,57 @@ helpers, and related non-public APIs. It is unrelated to running in FIPS mode.
 Ordinary application code does not need this feature; `fips::is_running()` is
 always available without it.
 
+Building with `fips-provider` requires the OpenSSL source tree (not just the
+development headers) because the feature accesses non-public headers such as
+`crypto/evp.h`, `prov/provider_ctx.h`, and `internal/provider.h`:
+
 ```bash
+export OPENSSL_SOURCE_DIR=/path/to/openssl-3.5.0
 cargo build --features fips-provider
 ```
 
-This feature currently has no implemented effect beyond its declaration. Full
-implementation requires non-public OpenSSL headers that are not present in a
-standard installed package. A future `OPENSSL_SOURCE_DIR` environment variable
-will point the build system to the OpenSSL source tree so that `build.rs` can
-include headers such as `crypto/evp.h`, `prov/provider_ctx.h`, and
-`internal/provider.h` during bindgen.
+The build system runs a second `bindgen` pass against `fips_wrapper.h` (written
+to `$OUT_DIR`) that includes these private headers with appropriate `#define`
+guards. It also compiles a small C probe to determine the byte offset of
+`keydata` inside `evp_pkey_st` for the current target ABI, writing the result
+to `$OUT_DIR/keydata_offset.rs` and exposing it as
+`native_ossl_sys::fips_internal::EVP_PKEY_KEYDATA_OFFSET`.
 
-## OpenSSL 4.0 Version-Gated Features
+This feature is validated on 64-bit LP64 Linux targets (x86_64, aarch64,
+riscv64, s390x). 32-bit targets are not yet supported.
 
-Some APIs (`DigestCtx::serialize_size`, `DigestCtx::serialize`, `DigestCtx::deserialize`)
-are only compiled when the installed OpenSSL is version 4.0 or later. The build
-system detects this automatically:
+## Version-Gated Features
 
-- `native-ossl-sys/build.rs` checks `OPENSSL_VERSION_NUMBER >= 0x4000_0000` at
-  bindgen time and emits `cargo::rustc-cfg=ossl400` plus `cargo::metadata=OSSL400=1`.
-- `native-ossl/build.rs` reads the `DEP_SSL_OSSL400` env var forwarded by Cargo
-  and re-emits `cargo::rustc-cfg=ossl400` for the wrapper crate.
+Several APIs are conditionally compiled based on the installed OpenSSL version.
+The build system detects capabilities automatically — no manual flags are needed.
 
-No manual flag is needed. To confirm which cfg flags are active for a build:
+**Version flags** (from `OPENSSL_VERSION_NUMBER`):
+
+| cfg flag | Minimum version | APIs enabled |
+|----------|----------------|-------------|
+| `ossl307` | 3.0.7 (floor) | always active; baseline signal |
+| `ossl320` | 3.2.0 | `MessageSigner`, `MessageVerifier`, `SigAlg`, `EncapCtx`, `DecapCtx`, `GlobalRandCtx`, `RandCtx::public/private_global` |
+| `ossl350` | 3.5.0 | `SshkdfBuilder`, `KbkdfBuilder` and related types |
+| `ossl400` | 4.0.0 | `DigestCtx::serialize_size`, `DigestCtx::serialize`, `DigestCtx::deserialize` |
+
+**Algorithm-presence flags** (from header macros; absent when the algorithm
+family was not compiled into this OpenSSL installation):
+
+| cfg flag | Meaning |
+|----------|---------|
+| `ossl_slhdsa` | SLH-DSA algorithm family available |
+| `ossl_mldsa` | ML-DSA algorithm family available |
+| `ossl_mlkem` | ML-KEM algorithm family available |
+| `param_clear_free` | `OSSL_PARAM_clear_free` available (secure param cleanup) |
+
+To inspect which flags are active for the current build:
 
 ```bash
 cargo rustc -p native-ossl -- --print=cfg 2>&1 | grep ossl
 ```
 
-Tests for these features are gated with `#[cfg(ossl400)]` and are automatically
-skipped when building against OpenSSL 3.x.
+Tests for version-gated features carry matching `#[cfg(...)]` attributes and are
+automatically skipped when the flag is not set.
 
 ## Integration Tests
 

@@ -1,0 +1,227 @@
+# OCSP
+
+## Overview
+
+The Online Certificate Status Protocol (RFC 6960) allows a client to query a
+responder for the revocation status of a specific certificate. This module covers
+the full client-side stack: building requests, decoding responses, verifying
+signatures, and reading per-certificate status.
+
+HTTP transport is out of scope — the caller is responsible for sending the
+DER-encoded request and receiving the DER-encoded response.
+
+Types provided:
+
+| Type | Description |
+|------|-------------|
+| [`OcspCertId`] | Certificate identifier (`OCSP_CERTID*`) built from a subject + issuer pair |
+| [`OcspRequest`] | OCSP request (`OCSP_REQUEST*`) |
+| [`OcspResponse`] | Top-level OCSP response (`OCSP_RESPONSE*`) |
+| [`OcspBasicResp`] | Signed inner response (`OCSP_BASICRESP*`) |
+| [`OcspResponseStatus`] | Top-level response status enum |
+| [`OcspCertStatus`] | Per-certificate revocation status (Good / Revoked / Unknown) |
+| [`OcspSingleStatus`] | Full per-certificate result with timestamps |
+
+## `OcspCertId` — Certificate Identifier
+
+```rust
+pub struct OcspCertId { /* OCSP_CERTID* */ }
+
+impl OcspCertId {
+    /// Build a cert ID from a subject certificate and its direct issuer.
+    ///
+    /// Pass `None` for `digest` to use SHA-1 (the OCSP default, required by
+    /// most deployed responders).
+    pub fn from_cert(
+        digest: Option<&DigestAlg>,
+        subject: &X509,
+        issuer: &X509,
+    ) -> Result<Self, ErrorStack>;
+}
+
+impl Clone for OcspCertId { /* OCSP_CERTID_dup */ }
+```
+
+## `OcspRequest`
+
+```rust
+pub struct OcspRequest { /* OCSP_REQUEST* */ }
+
+impl OcspRequest {
+    pub fn new() -> Result<Self, ErrorStack>;
+    pub fn from_der(der: &[u8]) -> Result<Self, ErrorStack>;
+
+    /// Add a certificate ID (consumes `cert_id` — add0 semantics).
+    pub fn add_cert_id(&mut self, cert_id: OcspCertId) -> Result<(), ErrorStack>;
+
+    pub fn to_der(&self) -> Result<Vec<u8>, ErrorStack>;
+}
+```
+
+## `OcspResponse`
+
+```rust
+pub struct OcspResponse { /* OCSP_RESPONSE* */ }
+
+impl OcspResponse {
+    pub fn from_der(der: &[u8]) -> Result<Self, ErrorStack>;
+    pub fn to_der(&self) -> Result<Vec<u8>, ErrorStack>;
+
+    /// Top-level packet status (not per-certificate status).
+    pub fn status(&self) -> OcspResponseStatus;
+
+    /// Extract the signed inner response for signature verification and
+    /// per-certificate status lookup.
+    pub fn basic(&self) -> Result<OcspBasicResp, ErrorStack>;
+
+    /// Convenience: verify signature + find_status in one call.
+    pub fn verified_status(
+        &self,
+        store: &X509Store,
+        cert_id: &OcspCertId,
+    ) -> Result<Option<OcspSingleStatus>, ErrorStack>;
+}
+```
+
+## `OcspBasicResp`
+
+```rust
+pub struct OcspBasicResp { /* OCSP_BASICRESP* */ }
+
+impl OcspBasicResp {
+    /// Verify the response signature against `store`.
+    ///
+    /// Pass `flags = 0` for default behaviour.
+    pub fn verify(&self, store: &X509Store, flags: u64) -> Result<bool, ErrorStack>;
+
+    /// Number of SingleResponse entries.
+    pub fn count(&self) -> usize;
+
+    /// Look up status for a specific certificate.
+    ///
+    /// Returns `Ok(None)` if the certificate is not in this response.
+    pub fn find_status(&self, cert_id: &OcspCertId)
+        -> Result<Option<OcspSingleStatus>, ErrorStack>;
+
+    /// Validate the thisUpdate / nextUpdate time window of a SingleResponse.
+    ///
+    /// `sec` — acceptable clock skew in seconds (typically 300).
+    /// `maxsec` — maximum age of nextUpdate in seconds (-1 = no limit).
+    pub fn check_validity(
+        &self,
+        cert_id: &OcspCertId,
+        sec: i64,
+        maxsec: i64,
+    ) -> Result<bool, ErrorStack>;
+}
+```
+
+## Status Enums
+
+```rust
+/// Top-level OCSP response packet status (RFC 6960 §4.2.1).
+pub enum OcspResponseStatus {
+    Successful,        // 0 — server produced a response
+    MalformedRequest,  // 1
+    InternalError,     // 2
+    TryLater,          // 3
+    SigRequired,       // 5
+    Unauthorized,      // 6
+    Unknown(i32),
+}
+
+/// Per-certificate revocation status from a SingleResponse.
+pub enum OcspCertStatus {
+    Good,
+    Revoked { reason: i32 },  // CRLReason code; -1 = unspecified
+    Unknown,
+}
+
+/// Full per-certificate result returned by OcspBasicResp::find_status.
+pub struct OcspSingleStatus {
+    pub cert_status:     OcspCertStatus,
+    pub this_update:     Option<String>,  // "Apr 15 15:00:00 2026 GMT"
+    pub next_update:     Option<String>,
+    pub revocation_time: Option<String>,  // Some only when Revoked
+}
+```
+
+`CRLReason` codes for `Revoked.reason`: 0=unspecified, 1=keyCompromise,
+2=cACompromise, 3=affiliationChanged, 4=superseded, 5=cessationOfOperation,
+6=certificateHold, 8=removeFromCRL, 9=privilegeWithdrawn, 10=aACompromise.
+
+## Examples
+
+### Full Client Flow
+
+```rust ignore
+use native_ossl::ocsp::{OcspCertId, OcspRequest, OcspResponse, OcspResponseStatus, OcspCertStatus};
+use native_ossl::x509::{X509, X509Store};
+
+// Load the end-entity cert and its issuer.
+let ee_cert   = X509::from_pem(&ee_pem)?;
+let issuer    = X509::from_pem(&issuer_pem)?;
+
+// Build a certificate identifier (SHA-1 is the OCSP default).
+let cert_id = OcspCertId::from_cert(None, &ee_cert, &issuer)?;
+
+// Build the request.
+let mut req = OcspRequest::new()?;
+req.add_cert_id(cert_id.clone())?;   // clone because we reuse cert_id below
+let req_der = req.to_der()?;
+
+// ... send req_der via HTTP POST to the OCSP responder URL
+// ... receive resp_der from the HTTP response body
+
+// Parse the response.
+let resp = OcspResponse::from_der(&resp_der)?;
+if resp.status() != OcspResponseStatus::Successful {
+    return Err(format!("OCSP error: {:?}", resp.status()).into());
+}
+
+// Verify the signature and look up the certificate status.
+let mut store = X509Store::new()?;
+store.add_cert(&issuer)?;
+
+let status = resp.verified_status(&store, &cert_id)?;
+match status {
+    None => println!("certificate not in OCSP response"),
+    Some(s) => match s.cert_status {
+        OcspCertStatus::Good => println!("certificate is good (valid until {:?})", s.next_update),
+        OcspCertStatus::Revoked { reason } => println!("REVOKED (reason {reason})"),
+        OcspCertStatus::Unknown => println!("responder does not know this certificate"),
+    },
+}
+```
+
+### Validate the Time Window
+
+```rust ignore
+use native_ossl::ocsp::{OcspCertId, OcspResponse};
+
+let cert_id = OcspCertId::from_cert(None, &ee_cert, &issuer)?;
+let resp    = OcspResponse::from_der(&resp_der)?;
+let basic   = resp.basic()?;
+
+// Allow 5 minutes of clock skew; no limit on nextUpdate age.
+if !basic.check_validity(&cert_id, 300, -1)? {
+    return Err("OCSP response is outside its validity window".into());
+}
+```
+
+## Design Notes
+
+- **HTTP transport is out of scope** — the caller supplies the transport layer.
+  The OCSP responder URL is found in the certificate's Authority Information
+  Access (AIA) extension.
+- **`add_cert_id` uses add0 semantics** — ownership of the `OcspCertId` is
+  transferred to the request. Use `clone()` before calling `add_cert_id` if
+  you need the cert ID afterwards (e.g. to pass it to `find_status`).
+- **`basic()` allocates** — `OCSP_response_get1_basic` allocates a new
+  `OCSP_BASICRESP`; the `OcspBasicResp` owns it and frees on drop.
+- **`basic_verify` flags** — common values: `OCSP_NOCERTS` (skip bundled
+  certs), `OCSP_NOVERIFY` (skip signature check), `OCSP_NOCHAIN`. Pass 0 for
+  the default behaviour.
+- **No `Clone` on Request/Response** — `OCSP_REQUEST` and `OCSP_RESPONSE` have
+  no `up_ref`; use `to_der` + `from_der` for a second copy.
+- **`OcspCertId` is `Clone`** — implemented via `OCSP_CERTID_dup`.

@@ -36,7 +36,8 @@ native-ossl/                   ← workspace root
 │       ├── x509.rs            ← X509, X509Name, X509NameOwned, X509Builder,
 │       │                           X509Store, X509StoreCtx, X509Crl
 │       ├── pkcs12.rs          ← Pkcs12
-│       ├── ocsp.rs            ← OcspRequest, OcspResponse, OcspResponseStatus
+│       ├── ocsp.rs            ← OcspCertId, OcspRequest, OcspResponse, OcspBasicResp,
+│       │                           OcspResponseStatus, OcspCertStatus, OcspSingleStatus
 │       └── ssl.rs             ← SslCtx, Ssl, SslSession, SslIoError
 │
 └── examples/
@@ -179,18 +180,23 @@ synchronization is needed because the queue is thread-local.
 
 ### `native-ossl-sys/build.rs`
 
-1. `pkg_config::Config::new().atleast_version("3.5.0").probe("openssl")` — locate
+1. `pkg_config::Config::new().atleast_version("3.0.7").probe("openssl")` — locate
    the system OpenSSL and verify the minimum version.
 2. `bindgen::Builder` — generate bindings from `<openssl/evp.h>`,
    `<openssl/err.h>`, `<openssl/x509.h>`, `<openssl/ssl.h>`, etc.
 3. `OsslCallbacks::int_macro` — reads `OPENSSL_VERSION_NUMBER` from the C macro
-   and panics if the version is below 3.5.0.
-4. `allowlist_function` / `allowlist_type` — generate only what `native-ossl` uses,
+   and panics if the version is below 3.0.7. Emits version-gating cfg flags for
+   the version thresholds above the floor (see Version Policy table below).
+4. `OsslCallbacks::str_macro` — inspects string constant names to detect
+   algorithm-presence flags: `OSSL_PKEY_PARAM_SLH_DSA_SEED` → `ossl_slhdsa`,
+   `OSSL_PKEY_PARAM_ML_DSA_SEED` → `ossl_mldsa`, `OSSL_PKEY_PARAM_ML_KEM_SEED`
+   → `ossl_mlkem`.
+5. `OsslCallbacks::func_macro` — detects `OSSL_PARAM_clear_free` → `param_clear_free`.
+6. `allowlist_function` / `allowlist_type` — generate only what `native-ossl` uses,
    keeping the output small and the compilation fast.
-5. When `OPENSSL_VERSION_NUMBER >= 0x4000_0000`, emits `cargo::rustc-cfg=ossl400`
-   and `cargo::metadata=OSSL400=1`. The metadata entry propagates to dependent
-   crates as the `DEP_SSL_OSSL400` environment variable (via the `links = "ssl"`
-   manifest key).
+7. Each emitted cfg flag is also emitted as `cargo::metadata=FLAG=1`. These
+   propagate to dependent crates as `DEP_SSL_FLAG` environment variables via the
+   `links = "ssl"` manifest key.
 
 The allowlists include:
 - `EVP_SIGNATURE_fetch`, `EVP_SIGNATURE_free`, `EVP_SIGNATURE_up_ref`, and the
@@ -213,25 +219,39 @@ The allowlists include:
 
 ### `native-ossl/build.rs`
 
-Re-emits the `ossl400` cfg flag for the safe wrapper crate:
+Re-emits all version and feature cfg flags for the safe wrapper crate:
 
-1. Declares `ossl400` as a known cfg name (`cargo::rustc-check-cfg=cfg(ossl400)`)
-   so the `unexpected_cfgs` lint is always satisfied.
-2. Reads `DEP_SSL_OSSL400` (set by `native-ossl-sys` via `cargo::metadata`) and,
-   if present, emits `cargo::rustc-cfg=ossl400` so that `#[cfg(ossl400)]` gates in
-   `native-ossl/src/` are active.
+1. Declares all eight flag names with `cargo::rustc-check-cfg` so the
+   `unexpected_cfgs` lint is satisfied regardless of installed OpenSSL version.
+2. Reads each `DEP_SSL_*` env var (forwarded by Cargo from `native-ossl-sys` via
+   `cargo::metadata`) and re-emits the corresponding `cargo::rustc-cfg` flag.
 
 ### Version Policy
 
-Minimum: OpenSSL 3.5.0. One version-split cfg flag is emitted:
+Minimum: OpenSSL 3.0.7. Eight cfg flags are emitted:
+
+**Version flags** (from `OPENSSL_VERSION_NUMBER` in `int_macro`):
 
 | cfg flag | Condition | APIs gated |
-|----------|-----------|-----------|
-| `ossl400` | `OPENSSL_VERSION_NUMBER >= 0x4000_0000` | `DigestCtx::serialize_size`, `DigestCtx::serialize`, `DigestCtx::deserialize` |
+|----------|-----------|------------|
+| `ossl307` | always (≥ 3.0.7 floor) | baseline; signals minimum is met |
+| `ossl320` | `>= 0x3020_0000` | `MessageSigner`, `MessageVerifier`, `SigAlg`, `EncapCtx`, `DecapCtx`, `GlobalRandCtx`, `RandCtx::public`, `RandCtx::private_global` |
+| `ossl350` | `>= 0x3050_0000` | `SshkdfBuilder`, `SshkdfKeyType`, `KbkdfBuilder`, `KbkdfMode`, `KbkdfCounterLen` |
+| `ossl400` | `>= 0x4000_0000` | `DigestCtx::serialize_size`, `DigestCtx::serialize`, `DigestCtx::deserialize` |
 
-All OpenSSL 3.5 features are assumed unconditionally available, including
-ML-KEM, ML-DSA, SLH-DSA, and the full `EVP_PKEY_sign_message_*` /
-`EVP_PKEY_verify_message_*` API family.
+**Algorithm-presence flags** (from `str_macro` / `func_macro`; present only when
+the corresponding algorithm family is compiled into the installed OpenSSL):
+
+| cfg flag | Detected via | Meaning |
+|----------|-------------|---------|
+| `ossl_slhdsa` | `OSSL_PKEY_PARAM_SLH_DSA_SEED` present | SLH-DSA available |
+| `ossl_mldsa` | `OSSL_PKEY_PARAM_ML_DSA_SEED` present | ML-DSA available |
+| `ossl_mlkem` | `OSSL_PKEY_PARAM_ML_KEM_SEED` present | ML-KEM available |
+| `param_clear_free` | `OSSL_PARAM_clear_free` macro present | secure param clearing available |
+
+Algorithm flags are inferred from the header macros present at bindgen time rather
+than from version numbers, so they remain accurate when a distribution backports
+or forward-ports individual algorithm families.
 
 ### Cargo Features
 
@@ -268,5 +288,5 @@ The following are out of scope for the initial release:
 - Async I/O — `Ssl` is synchronous; async wrappers are a separate crate concern
 - Custom provider development in Rust (`fips-provider` feature is a future stub)
 - Structured extension parsing for `X509Extension` — raw DER bytes only
-- Structured `SingleResponse` parsing for OCSP — only the top-level response
-  status and signature verification are implemented; HTTP transport is out of scope
+- HTTP transport for OCSP — the caller is responsible for fetching the DER-encoded
+  response; `OcspResponse` handles parsing and verification only

@@ -250,12 +250,14 @@ impl OcspRequest {
         if len < 0 {
             return Err(ErrorStack::drain());
         }
+        #[allow(clippy::cast_sign_loss)] // len > 0 checked above
         let mut buf = vec![0u8; len as usize];
         let mut out_ptr = buf.as_mut_ptr();
         let written = unsafe { sys::i2d_OCSP_REQUEST(self.ptr, std::ptr::addr_of_mut!(out_ptr)) };
         if written < 0 {
             return Err(ErrorStack::drain());
         }
+        #[allow(clippy::cast_sign_loss)] // written >= 0 checked above
         buf.truncate(written as usize);
         Ok(buf)
     }
@@ -382,7 +384,7 @@ impl OcspBasicResp {
             0 => return Ok(false),
             _ => return Err(ErrorStack::drain()),
         }
-        match unsafe { sys::OCSP_check_validity(thisupd, nextupd, sec as i64, maxsec as i64) } {
+        match unsafe { sys::OCSP_check_validity(thisupd, nextupd, sec, maxsec) } {
             1 => Ok(true),
             0 => Ok(false),
             _ => Err(ErrorStack::drain()),
@@ -434,12 +436,14 @@ impl OcspResponse {
         if len < 0 {
             return Err(ErrorStack::drain());
         }
+        #[allow(clippy::cast_sign_loss)] // len > 0 checked above
         let mut buf = vec![0u8; len as usize];
         let mut out_ptr = buf.as_mut_ptr();
         let written = unsafe { sys::i2d_OCSP_RESPONSE(self.ptr, std::ptr::addr_of_mut!(out_ptr)) };
         if written < 0 {
             return Err(ErrorStack::drain());
         }
+        #[allow(clippy::cast_sign_loss)] // written >= 0 checked above
         buf.truncate(written as usize);
         Ok(buf)
     }
@@ -510,14 +514,11 @@ fn generalizedtime_to_str(t: *mut sys::ASN1_GENERALIZEDTIME) -> Option<String> {
     }
     // ASN1_GENERALIZEDTIME is typedef'd to asn1_string_st, same as ASN1_TIME.
     // ASN1_TIME_print handles both UTCTime and GeneralizedTime.
-    let mut bio = match MemBio::new() {
-        Ok(b) => b,
-        Err(_) => {
-            // BIO allocation failed; clear the error queue so callers do not
-            // see a stale allocation error as if it came from their own call.
-            unsafe { sys::ERR_clear_error() };
-            return None;
-        }
+    let Ok(mut bio) = MemBio::new() else {
+        // BIO allocation failed; clear the error queue so callers do not
+        // see a stale allocation error as if it came from their own call.
+        unsafe { sys::ERR_clear_error() };
+        return None;
     };
     let rc = unsafe { sys::ASN1_TIME_print(bio.as_ptr(), t.cast::<sys::ASN1_TIME>()) };
     if rc != 1 {

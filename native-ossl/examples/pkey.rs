@@ -3,7 +3,9 @@
 //!
 //! Run with: cargo run --example pkey -p native-ossl
 
-use native_ossl::pkey::{DeriveCtx, KeygenCtx, PkeyDecryptCtx, PkeyEncryptCtx};
+use native_ossl::pkey::{
+    DeriveCtx, KeygenCtx, PkeyDecryptCtx, PkeyEncryptCtx, SignInit, Signer, Verifier,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     ed25519_sign_verify()?;
@@ -21,22 +23,27 @@ fn ed25519_sign_verify() -> Result<(), Box<dyn std::error::Error>> {
     let mut kgen = KeygenCtx::new(c"ED25519")?;
     let priv_key = kgen.generate()?;
 
-    // Sign — Ed25519 is a one-shot algorithm (no streaming).
-    let mut signer = native_ossl::pkey::RawSigner::new(&priv_key, None)?;
-    let sig = signer.sign_alloc(message)?;
-    println!("Ed25519 signature ({} bytes): {}", sig.len(), hex::encode(&sig));
+    // Sign — Ed25519 hashes internally; use Signer (EVP_DigestSign), not RawSigner.
+    let init = SignInit::default();
+    let mut signer = Signer::new(&priv_key, &init)?;
+    let sig = signer.sign_oneshot(message)?;
+    println!(
+        "Ed25519 signature ({} bytes): {}",
+        sig.len(),
+        hex::encode(&sig)
+    );
 
     // Verify with the public key.
     let pub_key = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(priv_key.clone());
-    let mut verifier = native_ossl::pkey::RawVerifier::new(&pub_key, None)?;
-    verifier.verify(message, &sig)?;
+    let mut verifier = Verifier::new(&pub_key, &init)?;
+    verifier.verify_oneshot(message, &sig)?;
     println!("Ed25519 verify: OK");
 
     // Tampered message must fail.
     let mut bad = message.to_vec();
     bad[0] ^= 1;
-    let mut verifier2 = native_ossl::pkey::RawVerifier::new(&pub_key, None)?;
-    assert!(verifier2.verify(&bad, &sig).is_err());
+    let mut verifier2 = Verifier::new(&pub_key, &init)?;
+    assert!(!verifier2.verify_oneshot(&bad, &sig)?);
     println!("Ed25519 tampered message rejected: OK");
 
     // PEM round-trip.
@@ -114,7 +121,8 @@ fn rsa_oaep() -> Result<(), Box<dyn std::error::Error>> {
 
     // Decrypt with the private key.
     let mut dec_ctx = PkeyDecryptCtx::new(&priv_key, Some(&oaep_params))?;
-    let mut recovered = vec![0u8; plaintext.len()];
+    // Output buffer must be at least as large as the RSA key size, not the plaintext size.
+    let mut recovered = vec![0u8; ciphertext.len()];
     let n = dec_ctx.decrypt(&ciphertext, &mut recovered)?;
     recovered.truncate(n);
 

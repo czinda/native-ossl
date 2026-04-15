@@ -73,6 +73,13 @@ impl Pkey<Public> {
     /// Load from PEM (SubjectPublicKeyInfo or RSA public key format).
     pub fn from_pem(pem: &[u8]) -> Result<Self, ErrorStack>;
 
+    /// Load from PEM using an explicit library context (FIPS isolation).
+    ///
+    /// Uses PEM_read_bio_PUBKEY_ex so the key's internal algorithm fetch
+    /// uses ctx's provider set. Necessary when the public key is later used
+    /// for EVP operations inside an isolated (e.g. FIPS) context.
+    pub fn from_pem_in(ctx: &Arc<LibCtx>, pem: &[u8]) -> Result<Self, ErrorStack>;
+
     /// Load from DER (SubjectPublicKeyInfo).
     pub fn from_der(der: &[u8]) -> Result<Self, ErrorStack>;
 
@@ -744,6 +751,22 @@ let e_bytes = query.get_bn(c"e")?;
 println!("public exponent: {:?}", e_bytes);
 ```
 
+### Load a Public Key in a FIPS Library Context
+
+```ignore
+use native_ossl::lib_ctx::LibCtx;
+use native_ossl::pkey::{Pkey, Public};
+use std::sync::Arc;
+
+// Load the FIPS provider into an isolated context.
+let fips_ctx = Arc::new(LibCtx::new()?);
+// fips_ctx.load_provider(...)?; — load your FIPS provider here
+
+let pub_pem = std::fs::read("peer_pubkey.pem")?;
+let pub_key = Pkey::<Public>::from_pem_in(&fips_ctx, &pub_pem)?;
+// All subsequent operations on pub_key use the FIPS provider.
+```
+
 ### ML-KEM-768 (Post-Quantum KEM)
 
 ```rust
@@ -777,11 +800,11 @@ assert_eq!(shared, result.shared_secret);
   and operational errors, matching the `EVP_PKEY_verify` API convention.
 - **`from_der` uses `MemBioBuf`** — reads directly from the caller's slice without
   copying. The whole slice is consumed; there is no cursor-advancement API.
-- **`from_pem_in` is only on `Pkey<Private>`** — `Pkey<Public>::from_pem_in` is not
-  implemented. Use `from_pem` for public keys. If you need library-context isolation
-  for a public key, derive it from a private key loaded via `from_pem_in` using
-  `Pkey::<Public>::from(priv_key)`, or use `SigAlg::fetch_in` / `DigestAlg::fetch_in`
-  to bind the algorithm fetch to the isolated context at operation time.
+- **`Pkey<Public>::from_pem_in` uses `PEM_read_bio_PUBKEY_ex`** — unlike
+  `X509::from_pem_in` (which ignores its `ctx` argument because no libctx-aware
+  variant exists in OpenSSL 3.5), `Pkey<Public>::from_pem_in` genuinely binds
+  the key's algorithm fetch to the supplied `LibCtx`. Use it when the public key
+  will be used for operations in an isolated provider context.
 - **`from_params` selection** — `Pkey<Private>::from_params` uses `KEYPAIR` selection
   (both private and public material required); `Pkey<Public>::from_params` uses
   `PUBLIC_KEY` selection. Passing private-key parameters to `Pkey<Public>::from_params`

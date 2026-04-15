@@ -17,6 +17,9 @@
 - [Key Derivation](guide/kdf.md)
 - [Random Numbers](guide/rand.md)
 - [X.509 Certificates](guide/x509.md)
+- [PKCS#12](guide/pkcs12.md)
+- [OCSP](guide/ocsp.md)
+- [Utilities](guide/util.md)
 - [TLS](guide/ssl.md)
 - [FIPS](guide/fips.md)
 

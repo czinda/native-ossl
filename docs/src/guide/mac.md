@@ -26,10 +26,19 @@ impl MacAlg {
 
 ## `MacCtx` — Raw Stateful Context
 
+`MacCtx::new` is public. Use it when you need a raw context for algorithms that
+`HmacCtx` and `CmacCtx` do not cover (KMAC, GMAC, Poly1305, SipHash), or when
+you want to pass parameters manually.
+
 ```rust
 pub struct MacCtx { /* EVP_MAC_CTX* */ }
 
 impl MacCtx {
+    /// Create a new (uninitialised) MAC context from an algorithm descriptor.
+    ///
+    /// Call `init` with a key before feeding data.
+    pub fn new(alg: &MacAlg) -> Result<Self, ErrorStack>;
+
     /// Initialise (or re-initialise) with a key and optional parameters.
     ///
     /// The key is always copied into OpenSSL's MAC context state.
@@ -140,6 +149,26 @@ let mut out = vec![0u8; 64];
 ctx.finish_xof(&mut out)?;
 ```
 
+### Raw `MacCtx` for Poly1305
+
+`MacCtx::new` is the entry point for algorithms not covered by the typed helpers.
+Poly1305 takes no sub-algorithm parameter — pass `None` to `init`:
+
+```rust ignore
+use native_ossl::mac::{MacAlg, MacCtx};
+
+let alg = MacAlg::fetch(c"POLY1305", None)?;
+let mut ctx = MacCtx::new(&alg)?;
+
+// Poly1305 key is always 32 bytes.
+let key = [0u8; 32];
+ctx.init(&key, None)?;
+ctx.update(b"authenticated message")?;
+
+let mut tag = vec![0u8; ctx.mac_size()];
+ctx.finish(&mut tag)?;
+```
+
 ### Fork Mid-Stream
 
 ```rust
@@ -171,6 +200,9 @@ fork.finish(&mut mac_b)?;
 
 ## Design Notes
 
+- **`MacCtx::new` is public** — previously crate-internal, it is now part of the
+  public API. Use it directly when you need a raw context for algorithms that the
+  typed helpers (`HmacCtx`, `CmacCtx`) do not cover.
 - **Key at `init`, not construction** — OpenSSL passes the key to `EVP_MAC_init`. The
   key is always copied into the MAC context for correct zeroization on drop.
 - **`mac_size` after `init`** — for some algorithms, `EVP_MAC_CTX_get_mac_size` only

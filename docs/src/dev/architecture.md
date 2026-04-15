@@ -31,8 +31,12 @@ native-ossl/                   ← workspace root
 │       │                           EncapCtx, DecapCtx
 │       ├── kdf.rs             ← KdfAlg, KdfCtx, HkdfBuilder, Pbkdf2Builder, ScryptBuilder,
 │       │                           SshkdfBuilder, KbkdfBuilder
-│       ├── rand.rs            ← Rand, RandAlg, RandCtx
-│       ├── x509.rs            ← X509, X509Name, X509NameOwned, X509Builder
+│       ├── rand.rs            ← Rand, RandAlg, RandCtx, RandState
+│       ├── util.rs            ← SecretBuf
+│       ├── x509.rs            ← X509, X509Name, X509NameOwned, X509Builder,
+│       │                           X509Store, X509StoreCtx, X509Crl
+│       ├── pkcs12.rs          ← Pkcs12
+│       ├── ocsp.rs            ← OcspRequest, OcspResponse, OcspResponseStatus
 │       └── ssl.rs             ← SslCtx, Ssl, SslSession, SslIoError
 │
 └── examples/
@@ -49,6 +53,7 @@ native-ossl
   ├── lib_ctx     → error
   ├── params      → error
   ├── bio         → error
+  ├── util        → error (OPENSSL_cleanse)
   ├── digest      → error, params, lib_ctx
   ├── cipher      → error, params, lib_ctx
   ├── mac         → error, params, lib_ctx, digest (for HmacCtx)
@@ -57,6 +62,8 @@ native-ossl
   ├── pkey        → error, params, bio, lib_ctx, digest (for Signer/Verifier)
   ├── kdf         → error, params, digest
   ├── x509        → error, params, bio, pkey, lib_ctx
+  ├── pkcs12      → error, bio, pkey, x509
+  ├── ocsp        → error, x509
   └── ssl         → error, params, bio, pkey, x509, lib_ctx
 ```
 
@@ -82,6 +89,8 @@ intermediate allocation. Input data is always borrowed (`&[u8]`). Output is eith
 | `EVP_RAND_CTX` | Yes | `Clone` via `up_ref` |
 | `BIO` | Yes | `Clone` via `up_ref` |
 | `X509` | Yes | `Clone` via `up_ref` |
+| `X509_STORE` | Yes | `Clone` via `up_ref` |
+| `X509_CRL` | Yes | `Clone` via `up_ref` |
 | `EVP_PKEY` | Yes | `Clone` via `up_ref` |
 | `SSL_CTX` | Yes | `Clone` via `up_ref` |
 | `SSL_SESSION` | Yes | `Clone` via `up_ref` |
@@ -194,6 +203,13 @@ The allowlists include:
   `MessageVerifier`.
 - `ERR_set_mark` and `ERR_pop_to_mark` — used by the `supports_streaming` probe
   to keep the error queue clean.
+- `PKCS12_*`, `d2i_PKCS12_bio`, `i2d_PKCS12_bio` — required for `Pkcs12`.
+- `OCSP_REQUEST_*`, `OCSP_RESPONSE_*`, `OCSP_BASICRESP_*`, `OCSP_basic_verify`,
+  `d2i_OCSP_REQUEST`, `i2d_OCSP_REQUEST`, `d2i_OCSP_RESPONSE`,
+  `i2d_OCSP_RESPONSE` — required for `OcspRequest` / `OcspResponse`.
+- `X509_STORE_*`, `X509_STORE_CTX_*`, `X509_CRL_*` — required for `X509Store`,
+  `X509StoreCtx`, and `X509Crl`.
+- `OPENSSL_cleanse` — required for `SecretBuf`.
 
 ### `native-ossl/build.rs`
 
@@ -247,11 +263,10 @@ The correct fix is always a named struct with `Default`. See principle P5.
 
 The following are out of scope for the initial release:
 
-- OCSP — requires HTTP client integration
-- PKCS#12 — PFX import/export
-- CRL parsing and revocation checking
-- X.509 chain verification (`X509_STORE` / `X509_STORE_CTX`)
 - QUIC — separate connection model
 - Engines — deprecated in OpenSSL 3.x; use providers
 - Async I/O — `Ssl` is synchronous; async wrappers are a separate crate concern
 - Custom provider development in Rust (`fips-provider` feature is a future stub)
+- Structured extension parsing for `X509Extension` — raw DER bytes only
+- Structured `SingleResponse` parsing for OCSP — only the top-level response
+  status and signature verification are implemented; HTTP transport is out of scope

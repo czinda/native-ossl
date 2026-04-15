@@ -141,7 +141,7 @@ impl X509 {
         // get0: does not increment ref count; valid while self is alive.
         // OpenSSL 4.x made this return `*const`; cast is safe — we never
         // mutate through the borrowed pointer.
-        let ptr = unsafe { sys::X509_get_subject_name(self.ptr) } as *mut _;
+        let ptr = unsafe { sys::X509_get_subject_name(self.ptr) }.cast();
         X509Name {
             ptr,
             _owner: PhantomData,
@@ -151,7 +151,7 @@ impl X509 {
     /// Issuer distinguished name (borrowed).
     #[must_use]
     pub fn issuer_name(&self) -> X509Name<'_> {
-        let ptr = unsafe { sys::X509_get_issuer_name(self.ptr) } as *mut _;
+        let ptr = unsafe { sys::X509_get_issuer_name(self.ptr) }.cast();
         X509Name {
             ptr,
             _owner: PhantomData,
@@ -255,7 +255,7 @@ impl X509 {
     pub fn extension(&self, idx: usize) -> Option<X509Extension<'_>> {
         let idx_i32 = i32::try_from(idx).ok()?;
         // OpenSSL 4.x returns *const; cast is safe — borrowed, never mutated.
-        let ptr = unsafe { sys::X509_get_ext(self.ptr, idx_i32) } as *mut sys::X509_EXTENSION;
+        let ptr = unsafe { sys::X509_get_ext(self.ptr, idx_i32) }.cast::<sys::X509_EXTENSION>();
         if ptr.is_null() {
             None
         } else {
@@ -275,7 +275,7 @@ impl X509 {
         if idx < 0 {
             return None;
         }
-        let ptr = unsafe { sys::X509_get_ext(self.ptr, idx) } as *mut sys::X509_EXTENSION;
+        let ptr = unsafe { sys::X509_get_ext(self.ptr, idx) }.cast::<sys::X509_EXTENSION>();
         if ptr.is_null() {
             None
         } else {
@@ -315,7 +315,7 @@ impl X509Name<'_> {
         let idx_i32 = i32::try_from(idx).ok()?;
         // OpenSSL 4.x returns *const; cast is safe — borrowed, never mutated.
         let ptr =
-            unsafe { sys::X509_NAME_get_entry(self.ptr, idx_i32) } as *mut sys::X509_NAME_ENTRY;
+            unsafe { sys::X509_NAME_get_entry(self.ptr, idx_i32) }.cast::<sys::X509_NAME_ENTRY>();
         if ptr.is_null() {
             None
         } else {
@@ -765,6 +765,8 @@ impl X509StoreCtx {
     /// Only meaningful after a successful [`Self::verify`].  Returns an empty
     /// `Vec` if the chain is not available.
     #[must_use]
+    // i < n where n came from OPENSSL_sk_num (i32), so the i as i32 cast is safe.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
     pub fn chain(&self) -> Vec<X509> {
         let stack = unsafe { sys::X509_STORE_CTX_get0_chain(self.ptr) };
         if stack.is_null() {

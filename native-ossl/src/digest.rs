@@ -185,7 +185,7 @@ impl DigestCtx {
     /// # Errors
     ///
     /// Returns `Err` if the algorithm or provider does not support serialisation.
-    #[cfg(ossl400)]
+    #[cfg(ossl_v400)]
     pub fn serialize_size(&self) -> Result<usize, ErrorStack> {
         let mut outlen: usize = 0;
         crate::ossl_call!(sys::EVP_MD_CTX_serialize(
@@ -208,7 +208,7 @@ impl DigestCtx {
     ///
     /// Returns `Err` if serialisation fails (e.g. buffer too small, or
     /// algorithm does not support serialisation).
-    #[cfg(ossl400)]
+    #[cfg(ossl_v400)]
     pub fn serialize(&self, out: &mut [u8]) -> Result<usize, ErrorStack> {
         let mut outlen: usize = out.len();
         crate::ossl_call!(sys::EVP_MD_CTX_serialize(
@@ -231,7 +231,7 @@ impl DigestCtx {
     ///
     /// Returns `Err` if the data is malformed or the algorithm does not
     /// support deserialisation.
-    #[cfg(ossl400)]
+    #[cfg(ossl_v400)]
     pub fn deserialize(&mut self, data: &[u8]) -> Result<(), ErrorStack> {
         crate::ossl_call!(sys::EVP_MD_CTX_deserialize(
             self.ptr,
@@ -440,7 +440,7 @@ mod tests {
     ///
     /// Strategy: hash "hello" in context A, serialize, restore into context B,
     /// then append " world" in both and confirm identical final digests.
-    #[cfg(ossl400)]
+    #[cfg(ossl_v400)]
     #[test]
     fn serialize_deserialize_roundtrip() {
         let alg = DigestAlg::fetch(c"SHA2-256", None).unwrap();
@@ -472,7 +472,7 @@ mod tests {
     }
 
     /// Changing the suffix after restore produces a different digest.
-    #[cfg(ossl400)]
+    #[cfg(ossl_v400)]
     #[test]
     fn serialize_different_suffix_differs() {
         let alg = DigestAlg::fetch(c"SHA2-256", None).unwrap();

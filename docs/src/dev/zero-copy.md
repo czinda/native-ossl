@@ -30,6 +30,8 @@ caller-provided memory with no intermediate allocation.
 | `Signer::update(data)` | `EVP_DigestSignUpdate` | read from caller |
 | `Verifier::update(data)` | `EVP_DigestVerifyUpdate` | read from caller |
 | `Verifier::verify(sig)` | `EVP_DigestVerifyFinal` | read from caller |
+| `RawSigner::sign(tbs, sig)` | `EVP_PKEY_sign` | both |
+| `RawVerifier::verify(tbs, sig)` | `EVP_PKEY_verify` | read from caller |
 | `DeriveCtx::derive(out)` | `EVP_PKEY_derive` | write into caller |
 | `PkeyEncryptCtx::encrypt(pt, ct)` | `EVP_PKEY_encrypt` | both |
 | `PkeyDecryptCtx::decrypt(ct, pt)` | `EVP_PKEY_decrypt` | both |
@@ -73,6 +75,7 @@ path always exists alongside them.
 | `MacCtx::finish_to_vec()` | `finish(out)` | MAC size varies |
 | `HmacCtx::finish_to_vec()` | `finish(out)` | Same |
 | `Signer::finish()` | _(always allocates)_ | Signature size algorithm-dependent |
+| `RawSigner::sign_alloc(tbs)` | `sign(tbs, sig)` | Signature buffer size not known |
 | `DeriveCtx::derive_to_vec()` | `derive(out)` | Secret length not known |
 | `KdfBuilder::derive_to_vec(len)` | `derive(out)` | No preallocated buffer |
 | `Rand::bytes(n)` | `Rand::fill(buf)` | Dynamic size |
@@ -84,6 +87,10 @@ path always exists alongside them.
 > **`Signer::finish` always allocates** — the signature length varies by algorithm
 > (RSA-2048 produces 256 bytes; Ed25519 produces 64 bytes; ECDSA produces a
 > variable-length DER blob). The method queries the size, allocates, then writes.
+
+> **`RawSigner::sign` is zero-copy** — the caller provides a pre-allocated buffer.
+> Use `sign_len(tbs_len)` to query the required size, then call `sign(tbs, &mut buf)`.
+> `sign_alloc` is the convenience variant that handles the allocation for you.
 
 > **`Params::get_bn` always allocates** — `OSSL_PARAM_get_BN` allocates a new
 > `BIGNUM` internally. The wrapper converts it to a `Vec<u8>` and frees the

@@ -109,8 +109,10 @@ pub struct MacCtx {
 impl MacCtx {
     /// Create a new (uninitialised) MAC context from an algorithm descriptor.
     ///
+    /// Call [`MacCtx::init`] with a key before feeding data.
+    ///
     /// # Errors
-    pub(crate) fn new(alg: &MacAlg) -> Result<Self, ErrorStack> {
+    pub fn new(alg: &MacAlg) -> Result<Self, ErrorStack> {
         let ptr = unsafe { sys::EVP_MAC_CTX_new(alg.ptr) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());

@@ -381,6 +381,8 @@ impl GlobalRandCtx {
     }
 }
 
+// EVP_RAND_CTX_up_ref was added in OpenSSL 3.1.0.
+#[cfg(ossl310)]
 impl Clone for RandCtx {
     fn clone(&self) -> Self {
         unsafe { sys::EVP_RAND_CTX_up_ref(self.ptr) };

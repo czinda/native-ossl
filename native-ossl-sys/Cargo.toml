@@ -1,0 +1,16 @@
+[package]
+name    = "native-ossl-sys"
+version = "0.1.0"
+edition = "2021"
+links   = "ssl"
+
+build = "build.rs"
+
+[dependencies]
+
+[build-dependencies]
+bindgen = "0.71"
+pkg-config = "0.3"
+
+[lints]
+workspace = true

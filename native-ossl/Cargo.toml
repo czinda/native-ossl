@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 
+[features]
+# Enable the native_ossl::fips provider-internal APIs (vtable access, prov_ctx
+# helpers).  Not needed for ordinary code running in FIPS mode — fips::is_running()
+# is always available without this feature.
+fips-provider = ["native-ossl-sys/fips-provider"]
+
 [dependencies]
 native-ossl-sys = { path = "../native-ossl-sys" }
 

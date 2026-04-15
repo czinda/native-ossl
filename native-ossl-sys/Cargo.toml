@@ -7,6 +7,12 @@ license = "Apache-2.0"
 
 build = "build.rs"
 
+[features]
+# Enable bindings for non-public OpenSSL headers needed to implement a FIPS
+# provider (vtable access, prov_ctx helpers, internal self-test APIs).
+# Not needed for ordinary code that merely runs in FIPS mode.
+fips-provider = []
+
 [dependencies]
 
 [build-dependencies]

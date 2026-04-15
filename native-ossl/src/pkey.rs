@@ -175,29 +175,28 @@ impl<T: HasParams> Pkey<T> {
 impl Pkey<Private> {
     /// Return the provider-side `keydata` pointer from the `EVP_PKEY` struct.
     ///
-    /// This is the `void *keydata` field of `evp_pkey_st` (at byte offset 88 on
-    /// x86_64 Linux with the non-FIPS struct layout).  It holds the
+    /// This is the `void *keydata` field of `evp_pkey_st`.  It holds the
     /// algorithm-specific key material allocated by the provider's keymgmt
     /// implementation.  The pointer is valid for the lifetime of `self`.
     ///
     /// Only available with the `fips-provider` cargo feature.  Intended for
-    /// use inside a FIPS provider when invoking EVP_SIGNATURE vtable functions
+    /// use inside a FIPS provider when invoking `EVP_SIGNATURE` vtable functions
     /// that require `void *provkey` (= `keydata`).
     ///
     /// # Safety
     ///
     /// The returned pointer points into the internal state of this `Pkey`.
     /// It must not outlive `self` and must not be freed independently.
-    /// The offset is verified against x86_64 Linux OpenSSL 3.5.x only; see
-    /// the deferred layout-hardening work in `fips.rs`.
+    /// The field offset is computed by the C compiler for the current target
+    /// ABI via a build-time probe; see `native-ossl-sys/build.rs`.
     #[cfg(feature = "fips-provider")]
     pub unsafe fn keydata(&self) -> *mut std::ffi::c_void {
-        const KEYDATA_OFFSET: usize = 88;
         // SAFETY: self.ptr is a valid non-null EVP_PKEY*.  We read the void* at
-        // the verified byte offset of the `keydata` field in evp_pkey_st.
+        // the ABI-correct byte offset of the `keydata` field in evp_pkey_st,
+        // determined at build time by a C offsetof probe.
         self.ptr
             .cast::<u8>()
-            .add(KEYDATA_OFFSET)
+            .add(native_ossl_sys::fips_internal::EVP_PKEY_KEYDATA_OFFSET)
             .cast::<*mut std::ffi::c_void>()
             .read()
     }

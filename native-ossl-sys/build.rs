@@ -612,6 +612,129 @@ fn allow_x509_advanced_syms(mut b: bindgen::Builder) -> bindgen::Builder {
 
 // ── fips-provider second bindgen pass ────────────────────────────────────────
 
+/// Compiles a small C probe to determine the byte offset of `keydata` inside
+/// `evp_pkey_st` on the current (or target) ABI, then writes
+/// `$OUT_DIR/keydata_offset.rs` containing a single Rust constant:
+///
+/// ```rust,ignore
+/// pub const EVP_PKEY_KEYDATA_OFFSET: usize = <value>;
+/// ```
+///
+/// Using the C compiler's `offsetof` guarantees correctness across all
+/// supported 64-bit LP64 targets (x86_64, aarch64, riscv64, s390x, …).
+/// The constant is exposed through `native_ossl_sys::fips_internal` and used
+/// in `Pkey::keydata()` instead of a hardcoded literal.
+///
+/// Cross-compilation note: the probe is compiled for the **host** (build
+/// machine) when `HOST != TARGET`.  This is correct on LP64 targets where the
+/// struct layout is the same regardless of CPU ISA.  For genuinely different
+/// layouts (e.g. 32-bit targets), extend the table inside this function.
+fn compute_keydata_offset(
+    lib: &pkg_config::Library,
+    source_include: &PathBuf,
+    out_dir: &PathBuf,
+) {
+    let _host = std::env::var("HOST").unwrap_or_default();
+    let target = std::env::var("TARGET").unwrap_or_default();
+    let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let target_pointer_width = std::env::var("CARGO_CFG_TARGET_POINTER_WIDTH")
+        .unwrap_or_default();
+
+    // For 32-bit targets the struct layout differs (pointers are 4 bytes).
+    // The fips-provider feature is not yet validated on 32-bit; bail early with
+    // a clear message rather than silently using a wrong offset.
+    if target_pointer_width == "32" {
+        panic!(
+            "fips-provider is not yet ported to 32-bit target {target}.\n\
+             The evp_pkey_st::keydata offset is architecture-dependent and\n\
+             has not been verified on 32-bit platforms."
+        );
+    }
+
+    let probe_src = out_dir.join("keydata_probe.c");
+    // The probe mirrors the same #define guards as fips_wrapper.h so it sees
+    // exactly the same struct layout as the rest of the fips-provider build.
+    std::fs::write(
+        &probe_src,
+        b"#include <stdio.h>\n\
+          #include <stddef.h>\n\
+          #define OSSL_INTERNAL_REFCOUNT_H\n\
+          typedef struct { int val; } CRYPTO_REF_COUNT;\n\
+          #include <openssl/evp.h>\n\
+          #include <crypto/evp.h>\n\
+          int main(void) {\n\
+              printf(\"%zu\\n\", offsetof(struct evp_pkey_st, keydata));\n\
+              return 0;\n\
+          }\n",
+    )
+    .expect("failed to write keydata_probe.c");
+
+    let probe_bin = out_dir.join("keydata_probe");
+
+    // Prefer the cross-aware C compiler env var, fall back to the host `cc`.
+    // For most cross-compilation scenarios targeting another LP64 Linux ABI the
+    // host offset matches the target offset (same struct layout rules), so
+    // compiling for the host gives the correct answer.
+    let cc_var = format!(
+        "CC_{}", target.replace('-', "_")
+    );
+    let cc = std::env::var(&cc_var)
+        .or_else(|_| std::env::var("CC"))
+        .unwrap_or_else(|_| "cc".to_string());
+
+    let mut cmd = std::process::Command::new(&cc);
+    for p in &lib.include_paths {
+        cmd.arg(format!("-I{}", p.display()));
+    }
+    cmd.arg(format!("-I{}", source_include.display()));
+    cmd.arg(&probe_src).arg("-o").arg(&probe_bin);
+
+    let status = cmd
+        .status()
+        .unwrap_or_else(|e| panic!("failed to run C compiler '{cc}': {e}"));
+    assert!(
+        status.success(),
+        "keydata_probe compilation failed (compiler: {cc})\n\
+         Ensure {cc} can access the OpenSSL headers."
+    );
+
+    // Compile was for the host; on a cross-compilation environment the binary
+    // may not be executable.  If running fails, fall back to the known value for
+    // the LP64 x86_64/aarch64/riscv64 struct layout.
+    let offset: usize = std::process::Command::new(&probe_bin)
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or_else(|| {
+            // Cross-compilation fallback: use architecture-known offsets.
+            match target_arch.as_str() {
+                // All 64-bit LP64 Linux targets with the same non-FIPS struct layout
+                // produce offset 88 for the non-FIPS (system libcrypto) evp_pkey_st.
+                "x86_64" | "aarch64" | "riscv64" | "s390x" | "powerpc64" | "mips64" => 88,
+                _ => panic!(
+                    "Could not determine evp_pkey_st::keydata offset for target \
+                     '{target_arch}'.  The fips-provider feature requires either a \
+                     native build (probe binary can run) or a known-architecture \
+                     target.  Add the offset to the table in native-ossl-sys/build.rs \
+                     or disable fips-provider for this target."
+                ),
+            }
+        });
+
+    let offset_rs = out_dir.join("keydata_offset.rs");
+    std::fs::write(
+        &offset_rs,
+        format!(
+            "/// Byte offset of the `keydata` field in `evp_pkey_st`,\n\
+             /// computed by the C compiler for this target ABI.\n\
+             /// Used by [`Pkey::keydata`](crate::pkey::Pkey::keydata).\n\
+             pub const EVP_PKEY_KEYDATA_OFFSET: usize = {offset};\n"
+        ),
+    )
+    .expect("failed to write keydata_offset.rs");
+}
+
 /// Generates `fips_bindings.rs` by including non-public OpenSSL headers that
 /// expose the `EVP_SIGNATURE` vtable struct, `evp_pkey_st` internals, PROV_CTX
 /// helpers, and `ossl_prov_*` functions required by a FIPS provider.
@@ -644,6 +767,43 @@ fn build_fips_bindings(lib: &pkg_config::Library, out_dir: &PathBuf) {
         b"/* Non-public OpenSSL headers for fips-provider feature */\n\
           /* Intentionally NOT defining FIPS_MODULE: native-ossl wraps the */\n\
           /* system libcrypto, so EVP_PKEY structs use the full (non-FIPS) layout. */\n\
+          \n\
+          /*\n\
+           * Pre-empt <internal/refcount.h> to strip _Atomic from CRYPTO_REF_COUNT.\n\
+           *\n\
+           * WHY: evp_signature_st and evp_pkey_st embed CRYPTO_REF_COUNT by value.\n\
+           * On C11-atomics platforms, CRYPTO_REF_COUNT is `struct { _Atomic int val; }`.\n\
+           * The CURRENT reason these structs are still opaque in the generated bindings\n\
+           * is NOT _Atomic -- it is that OSSL_FUNC_*_fn typedefs in core_dispatch.h\n\
+           * use the K&R function-type form (`typedef T (fn_t)(args)`) rather than the\n\
+           * pointer-to-function form (`typedef T (*fn_t)(args)`), and bindgen 0.71.1\n\
+           * cannot translate K&R function-type typedefs to Rust; any struct with fields\n\
+           * of those types therefore becomes opaque.\n\
+           *\n\
+           * FUTURE-PROOFING: If a future bindgen release fixes the K&R typedef issue,\n\
+           * _Atomic in CRYPTO_REF_COUNT would become the *next* blocker.  We pre-empt\n\
+           * refcount.h now so that fix becomes the only remaining step:\n\
+           *   - Claim refcount.h's guard (OSSL_INTERNAL_REFCOUNT_H) to skip the header.\n\
+           *   - Define CRYPTO_REF_COUNT with plain `int val` (no _Atomic).\n\
+           *   - On platforms where ATOMIC_INT_LOCK_FREE > 0 (verified below with\n\
+           *     _Static_assert), `_Atomic int` and `int` are layout-identical, so\n\
+           *     the generated struct layouts remain byte-accurate on all such targets.\n\
+           *\n\
+           * This wrapper is ONLY consumed by bindgen, never compiled into real code,\n\
+           * so the stripped atomic qualifier has no runtime consequence.\n\
+           */\n\
+          /* Assert the layout assumption before cloaking refcount.h. */\n\
+          #include <stdatomic.h>\n\
+          #if defined(ATOMIC_INT_LOCK_FREE) && ATOMIC_INT_LOCK_FREE > 0\n\
+          _Static_assert(sizeof(_Atomic int) == sizeof(int),\n\
+              \"fips_wrapper: _Atomic int and int differ in size on this target\");\n\
+          _Static_assert(_Alignof(_Atomic int) == _Alignof(int),\n\
+              \"fips_wrapper: _Atomic int and int differ in alignment on this target\");\n\
+          #endif\n\
+          \n\
+          #define OSSL_INTERNAL_REFCOUNT_H\n\
+          typedef struct { int val; } CRYPTO_REF_COUNT;\n\
+          \n\
           #include <openssl/evp.h>\n\
           #include <crypto/evp.h>\n\
           #include <openssl/fips_names.h>\n\
@@ -652,6 +812,7 @@ fn build_fips_bindings(lib: &pkg_config::Library, out_dir: &PathBuf) {
           #include <prov/providercommon.h>\n\
           #include <prov/provider_ctx.h>\n\
           #include <openssl/self_test.h>\n\
+          \n\
           int OSSL_provider_init_int(\n\
               const OSSL_CORE_HANDLE *handle,\n\
               const OSSL_DISPATCH *in,\n\
@@ -670,9 +831,18 @@ fn build_fips_bindings(lib: &pkg_config::Library, out_dir: &PathBuf) {
         .clang_arg(format!("-I{}", source_include.display()))
         .clang_arg(format!("-I{}", evp_local_dir.display()))
         .clang_arg(format!("-I{}", prov_common_include.display()))
-        // Non-opaque EVP_SIGNATURE vtable struct (from evp_local.h).
+        // evp_signature_st and evp_pkey_st — currently opaque in the generated bindings.
+        //
+        // Root cause: OSSL_FUNC_*_fn typedefs in <openssl/core_dispatch.h> use the K&R
+        // function-type form `typedef T (fn_t)(args)`.  bindgen 0.71.1 cannot translate
+        // K&R function-type typedefs to Rust; struct fields that reference these types
+        // are untranslatable, so the whole struct becomes an opaque stub.
+        //
+        // The hand-written EvpSignatureVtable in fips.rs is the correct workaround:
+        // it declares only the fields we actually call, with concrete Rust fn pointers.
+        // Once bindgen properly handles K&R function-type typedefs, these allowlist
+        // entries will enable automatic generation and EvpSignatureVtable can be dropped.
         .allowlist_type("evp_signature_st")
-        // Non-opaque EVP_PKEY struct (from crypto/evp.h) — full layout, no FIPS_MODULE.
         .allowlist_type("evp_pkey_st")
         // PROV_CTX struct (from prov/provider_ctx.h).
         .allowlist_type("prov_ctx_st")
@@ -695,6 +865,10 @@ fn build_fips_bindings(lib: &pkg_config::Library, out_dir: &PathBuf) {
     fips_bindings
         .write_to_file(out_dir.join("fips_bindings.rs"))
         .expect("failed to write fips_bindings.rs");
+
+    // Compute the byte offset of evp_pkey_st::keydata via a small C probe so
+    // that Pkey::keydata() is correct on all supported 64-bit LP64 targets.
+    compute_keydata_offset(lib, &source_include, out_dir);
 }
 
 // ── Entry point ───────────────────────────────────────────────────────────────

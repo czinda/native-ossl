@@ -27,6 +27,7 @@ pub mod fips_internal {
         clippy::all,
     )]
     include!(concat!(env!("OUT_DIR"), "/fips_bindings.rs"));
+    include!(concat!(env!("OUT_DIR"), "/keydata_offset.rs"));
 }
 
 #[cfg(test)]

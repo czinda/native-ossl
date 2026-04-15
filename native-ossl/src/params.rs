@@ -46,7 +46,7 @@ impl Params<'_> {
     /// Pass this pointer to OpenSSL functions that take `const OSSL_PARAM[]`.
     /// The pointer is valid for the lifetime of `self`.
     #[must_use]
-    pub(crate) fn as_ptr(&self) -> *const sys::OSSL_PARAM {
+    pub fn as_ptr(&self) -> *const sys::OSSL_PARAM {
         self.ptr
     }
 }

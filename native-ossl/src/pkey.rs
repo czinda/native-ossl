@@ -88,14 +88,13 @@ impl<T: HasParams> Pkey<T> {
     ///
     /// `ptr` must be a valid, non-null `EVP_PKEY*` that the caller is giving up ownership of.
     #[must_use]
-    pub(crate) unsafe fn from_ptr(ptr: *mut sys::EVP_PKEY) -> Self {
+    pub unsafe fn from_ptr(ptr: *mut sys::EVP_PKEY) -> Self {
         Pkey { ptr, _role: PhantomData }
     }
 
     /// Raw `EVP_PKEY*` pointer valid for the lifetime of `self`.
     #[must_use]
-    #[allow(dead_code)] // used by kdf/x509/ssl modules added in later phases
-    pub(crate) fn as_ptr(&self) -> *mut sys::EVP_PKEY {
+    pub fn as_ptr(&self) -> *mut sys::EVP_PKEY {
         self.ptr
     }
 
@@ -543,7 +542,7 @@ impl Signer {
     ///
     /// # Errors
     pub fn new(key: &Pkey<Private>, init: &SignInit<'_>) -> Result<Self, ErrorStack> {
-        let mut ctx = alloc_digest_ctx()?;
+        let ctx = alloc_digest_ctx()?;
         // Resolve digest name for EVP_DigestSignInit_ex (NULL for Ed25519/one-shot).
         let md_name_ptr = if let Some(d) = init.digest {
             let p = unsafe { sys::OBJ_nid2sn(d.nid()) };
@@ -665,7 +664,7 @@ impl Verifier {
     ///
     /// # Errors
     pub fn new(key: &Pkey<Public>, init: &SignInit<'_>) -> Result<Self, ErrorStack> {
-        let mut ctx = alloc_digest_ctx()?;
+        let ctx = alloc_digest_ctx()?;
         // Resolve digest name for EVP_DigestVerifyInit_ex (NULL for Ed25519/one-shot).
         let md_name_ptr = if let Some(d) = init.digest {
             let p = unsafe { sys::OBJ_nid2sn(d.nid()) };

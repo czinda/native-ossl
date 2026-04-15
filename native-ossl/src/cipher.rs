@@ -90,8 +90,7 @@ impl CipherAlg {
 
     /// Return the raw `EVP_CIPHER*` pointer.  Valid for the lifetime of `self`.
     #[must_use]
-    #[allow(dead_code)] // used by pkey module added in Phase 5
-    pub(crate) fn as_ptr(&self) -> *const sys::EVP_CIPHER {
+    pub fn as_ptr(&self) -> *const sys::EVP_CIPHER {
         self.ptr
     }
 }
@@ -197,10 +196,11 @@ impl<Dir: sealed::Direction> CipherCtx<Dir> {
         crate::ossl_call!(sys::EVP_CIPHER_CTX_set_params(self.ptr, params.as_ptr()))
     }
 
-    /// Return the raw `EVP_CIPHER_CTX*` pointer.
+    /// Return the raw `EVP_CIPHER_CTX*` pointer.  Returns a mutable pointer
+    /// because most OpenSSL EVP functions require `EVP_CIPHER_CTX*` even for
+    /// logically read-only operations.
     #[must_use]
-    #[allow(dead_code)] // used by pkey module added in Phase 5
-    pub(crate) fn as_ptr(&mut self) -> *mut sys::EVP_CIPHER_CTX {
+    pub fn as_ptr(&self) -> *mut sys::EVP_CIPHER_CTX {
         self.ptr
     }
 }

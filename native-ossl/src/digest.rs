@@ -12,6 +12,7 @@ use std::sync::Arc;
 /// An OpenSSL digest algorithm descriptor (`EVP_MD*`).
 ///
 /// Fetched once and reused.  Implements `Clone` via `EVP_MD_up_ref`.
+#[derive(Debug)]
 pub struct DigestAlg {
     ptr: *mut sys::EVP_MD,
     /// Keeps the library context alive while this descriptor is in use.
@@ -78,8 +79,7 @@ impl DigestAlg {
 
     /// Return the raw `EVP_MD*` pointer.  Valid for the lifetime of `self`.
     #[must_use]
-    #[allow(dead_code)] // used by pkey/mac modules added in Phase 5
-    pub(crate) fn as_ptr(&self) -> *const sys::EVP_MD {
+    pub fn as_ptr(&self) -> *const sys::EVP_MD {
         self.ptr
     }
 }
@@ -110,6 +110,7 @@ unsafe impl Sync for DigestAlg {}
 ///
 /// `!Clone` — use `fork()` to duplicate mid-stream state.
 /// All stateful operations require `&mut self` (exclusive ownership).
+#[derive(Debug)]
 pub struct DigestCtx {
     ptr: *mut sys::EVP_MD_CTX,
 }
@@ -245,16 +246,18 @@ impl DigestCtx {
     ///
     /// `ptr` must be a valid, non-null `EVP_MD_CTX*` that the caller is giving up ownership of.
     /// The context need not be initialised with a digest algorithm yet.
-    pub(crate) unsafe fn from_ptr(ptr: *mut sys::EVP_MD_CTX) -> Self {
+    pub unsafe fn from_ptr(ptr: *mut sys::EVP_MD_CTX) -> Self {
         DigestCtx { ptr }
     }
 
     /// Return the raw `EVP_MD_CTX*` pointer.  Valid for the lifetime of `self`.
     ///
-    /// Used by `Signer`/`Verifier` (Phase 5.3) which call `EVP_DigestSign*`
-    /// on this context directly.
+    /// Used by `Signer`/`Verifier` which call `EVP_DigestSign*`
+    /// on this context directly.  Returns a mutable pointer because most
+    /// OpenSSL EVP functions require `EVP_MD_CTX*` even for logically
+    /// read-only operations.
     #[must_use]
-    pub(crate) fn as_ptr(&mut self) -> *mut sys::EVP_MD_CTX {
+    pub fn as_ptr(&self) -> *mut sys::EVP_MD_CTX {
         self.ptr
     }
 }

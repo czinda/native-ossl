@@ -59,8 +59,7 @@ impl MacAlg {
 
     /// Return the raw `EVP_MAC*` pointer.  Valid for the lifetime of `self`.
     #[must_use]
-    #[allow(dead_code)] // used via MacCtx::new within this module; kept for future external use
-    pub(crate) fn as_ptr(&self) -> *const sys::EVP_MAC {
+    pub fn as_ptr(&self) -> *const sys::EVP_MAC {
         self.ptr
     }
 
@@ -68,7 +67,7 @@ impl MacAlg {
     ///
     /// The returned reference is valid for the lifetime of `self`.
     #[must_use]
-    pub(crate) fn name(&self) -> &CStr {
+    pub fn name(&self) -> &CStr {
         // SAFETY: EVP_MAC_get0_name returns a pointer into the EVP_MAC object's
         // internal storage.  It is valid for the lifetime of the EVP_MAC*, which
         // is at least as long as &self.

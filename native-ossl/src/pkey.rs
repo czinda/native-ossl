@@ -290,3 +290,57 @@ impl From<Pkey<Private>> for Pkey<Public> {
     }
 }
 
+// ── KeygenCtx — key generation ────────────────────────────────────────────────
+
+/// Context for generating asymmetric key pairs (`EVP_PKEY_CTX` in keygen mode).
+pub struct KeygenCtx {
+    ptr: *mut sys::EVP_PKEY_CTX,
+}
+
+impl KeygenCtx {
+    /// Create a keygen context for the named algorithm.
+    ///
+    /// Common names: `c"RSA"`, `c"EC"`, `c"ED25519"`, `c"X25519"`.
+    ///
+    /// # Errors
+    pub fn new(name: &std::ffi::CStr) -> Result<Self, ErrorStack> {
+        let ptr = unsafe {
+            sys::EVP_PKEY_CTX_new_from_name(std::ptr::null_mut(), name.as_ptr(), std::ptr::null())
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let rc = unsafe { sys::EVP_PKEY_keygen_init(ptr) };
+        if rc != 1 {
+            unsafe { sys::EVP_PKEY_CTX_free(ptr) };
+            return Err(ErrorStack::drain());
+        }
+        Ok(KeygenCtx { ptr })
+    }
+
+    /// Configure parameters before calling `generate`.
+    ///
+    /// # Errors
+    pub fn set_params(&mut self, params: &crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(self.ptr, params.as_ptr()))
+    }
+
+    /// Generate a key pair.
+    ///
+    /// # Errors
+    pub fn generate(&mut self) -> Result<Pkey<Private>, ErrorStack> {
+        let mut key: *mut sys::EVP_PKEY = std::ptr::null_mut();
+        crate::ossl_call!(sys::EVP_PKEY_keygen(self.ptr, std::ptr::addr_of_mut!(key)))?;
+        if key.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(unsafe { Pkey::from_ptr(key) })
+    }
+}
+
+impl Drop for KeygenCtx {
+    fn drop(&mut self) {
+        unsafe { sys::EVP_PKEY_CTX_free(self.ptr) };
+    }
+}
+

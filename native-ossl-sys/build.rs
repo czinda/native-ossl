@@ -620,9 +620,11 @@ struct OsslPaths {
 
 /// Discover the OpenSSL installation.
 ///
-/// When the `NATIVE_OSSL_OPENSSL_SOURCES` environment variable is set it must
-/// point to a directory that was produced by building OpenSSL in-tree (i.e. the
-/// same root that `KRYOPTIC_OPENSSL_SOURCES` points to).  The function expects:
+/// When `NATIVE_OSSL_OPENSSL_SOURCES` or `KRYOPTIC_OPENSSL_SOURCES` is set it
+/// must point to a directory that was produced by building OpenSSL in-tree.
+/// `NATIVE_OSSL_OPENSSL_SOURCES` is checked first; `KRYOPTIC_OPENSSL_SOURCES`
+/// is a convenience alias for builds that already export that variable.
+/// The function expects:
 ///
 /// * `$NATIVE_OSSL_OPENSSL_SOURCES/include/` — public OpenSSL headers
 /// * `$NATIVE_OSSL_OPENSSL_SOURCES/libcrypto.a` — static crypto library

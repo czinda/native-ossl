@@ -8,6 +8,7 @@ use native_ossl::fips;
 use native_ossl::lib_ctx::LibCtx;
 use std::sync::Arc;
 
+#[allow(clippy::unnecessary_wraps)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── Process-wide FIPS status ───────────────────────────────────────────────
 

@@ -157,6 +157,26 @@ impl<Dir: sealed::Direction> CipherCtx<Dir> {
         unsafe { Dir::do_update(self.ptr, input, output) }
     }
 
+    /// Feed `input` through the cipher and return the output as a `Vec<u8>`.
+    ///
+    /// Allocates `input.len() + block_size` bytes, calls [`Self::update`], then
+    /// truncates to the actual number of bytes written.  Use this when the caller
+    /// cannot easily compute the output size in advance.
+    ///
+    /// # Errors
+    pub fn update_to_vec(&mut self, input: &[u8]) -> Result<Vec<u8>, ErrorStack>
+    where
+        Dir: IsEncrypt,
+    {
+        let block_size =
+            unsafe { sys::EVP_CIPHER_CTX_get_block_size(self.ptr) } as usize;
+        let max = input.len() + block_size;
+        let mut out = vec![0u8; max];
+        let n = self.update(input, &mut out)?;
+        out.truncate(n);
+        Ok(out)
+    }
+
     /// Finalise the operation (flush padding / verify auth tag).
     ///
     /// # Errors

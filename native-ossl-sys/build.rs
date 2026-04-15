@@ -165,6 +165,7 @@ fn allow_digest_cipher_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "EVP_CIPHER_get_flags",
         "EVP_CIPHER_CTX_new",
         "EVP_CIPHER_CTX_free",
+        "EVP_CIPHER_CTX_get_block_size",
         "EVP_EncryptInit_ex2",
         "EVP_EncryptUpdate",
         "EVP_EncryptFinal_ex",

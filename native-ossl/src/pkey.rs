@@ -276,6 +276,23 @@ impl Pkey<Private> {
         }
         Ok(unsafe { Pkey::from_ptr(ptr) })
     }
+
+    /// Serialise the private key as unencrypted PKCS#8 DER
+    /// (`PrivateKeyInfo` / `OneAsymmetricKey`, RFC 5958).
+    ///
+    /// Equivalent to writing unencrypted PEM and stripping the base64 wrapper,
+    /// but avoids the encode/decode round-trip.  To encrypt the output, use
+    /// [`to_pem_encrypted`](Self::to_pem_encrypted) instead.
+    ///
+    /// # Errors
+    pub fn to_pkcs8_der(&self) -> Result<Vec<u8>, ErrorStack> {
+        let mut bio = MemBio::new()?;
+        let rc = unsafe { sys::i2d_PKCS8PrivateKeyInfo_bio(bio.as_ptr(), self.ptr) };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(bio.into_vec())
+    }
 }
 
 // ── PEM loading — public key ──────────────────────────────────────────────────
@@ -1815,6 +1832,19 @@ mod tests {
 
         let mut alg = SigAlg::fetch(c"ED25519", None).unwrap();
         let _verifier = MessageVerifier::new(&pub_key, &mut alg, None).unwrap();
+    }
+
+    /// PKCS#8 DER round-trip: generate → `to_pkcs8_der` → `from_der`.
+    #[test]
+    fn pkcs8_der_round_trip() {
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let key = kgen.generate().unwrap();
+
+        let der = key.to_pkcs8_der().unwrap();
+        assert!(!der.is_empty());
+
+        let key2 = Pkey::<Private>::from_der(&der).unwrap();
+        assert!(key.public_eq(&key2));
     }
 
     /// `Pkey<Public>::from_pem_in` loads a public key within an explicit `LibCtx`.

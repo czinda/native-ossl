@@ -6,12 +6,11 @@ OpenSSL 3.x introduces `OSSL_LIB_CTX` — an isolated environment that controls 
 cryptographic **providers** are loaded and used for algorithm fetch. The global default
 context is created automatically on the first API call and loads the `default` provider.
 
-You only need an explicit `LibCtx` when:
+You would need an explicit `LibCtx` when:
 - Running FIPS-validated operations in isolation from non-FIPS ones.
+- Building a library that consumes OpenSSL and is supposed to be loaded into other applications
 - Loading a non-standard configuration file for one component only.
 - Testing — spinning up a context with a known configuration and tearing it down.
-
-Most applications can ignore `LibCtx` entirely and rely on the global default.
 
 ## `LibCtx` — library context wrapper
 

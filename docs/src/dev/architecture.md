@@ -22,8 +22,13 @@ native-ossl/                   ← workspace root
 │       ├── digest.rs          ← DigestAlg, DigestCtx
 │       ├── cipher.rs          ← CipherAlg, CipherCtx<Dir>, AeadEncryptCtx, AeadDecryptCtx
 │       ├── mac.rs             ← MacAlg, MacCtx, HmacCtx, CmacCtx
-│       ├── pkey.rs            ← Pkey<T>, SignInit, Signer, Verifier, DeriveCtx, KeygenCtx,
-│       │                           PkeyEncryptCtx, PkeyDecryptCtx, EncapCtx, DecapCtx
+│       ├── fips.rs            ← fips::is_running
+│       ├── pkey.rs            ← Pkey<T>, SignInit, Signer, Verifier,
+│       │                           RawSigner, RawVerifier,
+│       │                           SigAlg, MessageSigner, MessageVerifier,
+│       │                           DeriveCtx, KeygenCtx,
+│       │                           PkeyEncryptCtx, PkeyDecryptCtx,
+│       │                           EncapCtx, DecapCtx
 │       ├── kdf.rs             ← KdfAlg, KdfCtx, HkdfBuilder, Pbkdf2Builder, ScryptBuilder,
 │       │                           SshkdfBuilder, KbkdfBuilder
 │       ├── rand.rs            ← Rand, RandAlg, RandCtx
@@ -48,6 +53,7 @@ native-ossl
   ├── cipher      → error, params, lib_ctx
   ├── mac         → error, params, lib_ctx, digest (for HmacCtx)
   ├── rand        → error, params, lib_ctx
+  ├── fips        → lib_ctx
   ├── pkey        → error, params, bio, lib_ctx, digest (for Signer/Verifier)
   ├── kdf         → error, params, digest
   ├── x509        → error, params, bio, pkey, lib_ctx
@@ -81,6 +87,7 @@ intermediate allocation. Input data is always borrowed (`&[u8]`). Output is eith
 | `SSL_SESSION` | Yes | `Clone` via `up_ref` |
 | `EVP_MD` (alg) | Yes (fetch-owned) | `Clone` via `up_ref` |
 | `EVP_CIPHER` (alg) | Yes (fetch-owned) | `Clone` via `up_ref` |
+| `EVP_SIGNATURE` (alg) | Yes (fetch-owned) | `Clone` via `up_ref` |
 | `OSSL_LIB_CTX` | No public API | `Arc<LibCtx>` |
 
 Stateful contexts without `_up_ref` must never be shared. All mutating operations
@@ -176,6 +183,18 @@ synchronization is needed because the queue is thread-local.
    crates as the `DEP_SSL_OSSL400` environment variable (via the `links = "ssl"`
    manifest key).
 
+The allowlists include:
+- `EVP_SIGNATURE_fetch`, `EVP_SIGNATURE_free`, `EVP_SIGNATURE_up_ref`, and the
+  `EVP_SIGNATURE` type — required for `SigAlg`.
+- Raw sign/verify init + sign/verify (`EVP_PKEY_sign_init`, `EVP_PKEY_sign`,
+  `EVP_PKEY_verify_init`, `EVP_PKEY_verify`) — required for `RawSigner` /
+  `RawVerifier`.
+- Full `sign_message_*` / `verify_message_*` family and
+  `EVP_PKEY_CTX_set_signature` — required for `MessageSigner` /
+  `MessageVerifier`.
+- `ERR_set_mark` and `ERR_pop_to_mark` — used by the `supports_streaming` probe
+  to keep the error queue clean.
+
 ### `native-ossl/build.rs`
 
 Re-emits the `ossl400` cfg flag for the safe wrapper crate:
@@ -195,7 +214,8 @@ Minimum: OpenSSL 3.5.0. One version-split cfg flag is emitted:
 | `ossl400` | `OPENSSL_VERSION_NUMBER >= 0x4000_0000` | `DigestCtx::serialize_size`, `DigestCtx::serialize`, `DigestCtx::deserialize` |
 
 All OpenSSL 3.5 features are assumed unconditionally available, including
-ML-KEM, ML-DSA, and SLH-DSA.
+ML-KEM, ML-DSA, SLH-DSA, and the full `EVP_PKEY_sign_message_*` /
+`EVP_PKEY_verify_message_*` API family.
 
 ### Cargo Features
 
@@ -204,6 +224,11 @@ ML-KEM, ML-DSA, and SLH-DSA.
 | `dynamic` | yes | Link against system OpenSSL |
 | `vendored` | no | Build from `NATIVE_OSSL_OPENSSL_SOURCES` env |
 | `fips` | no | Link `libfips.a` instead of `libcrypto.a` |
+| `fips-provider` | no | Enable bindings for non-public provider-internal headers (future) |
+
+`fips-provider` is declared in both `native-ossl` and `native-ossl-sys`. It
+is intended for code that implements a FIPS provider, not for ordinary code that
+runs in FIPS mode. `fips::is_running` is always available without this feature.
 
 ## Lint Configuration
 
@@ -229,4 +254,4 @@ The following are out of scope for the initial release:
 - QUIC — separate connection model
 - Engines — deprecated in OpenSSL 3.x; use providers
 - Async I/O — `Ssl` is synchronous; async wrappers are a separate crate concern
-- Custom provider development in Rust
+- Custom provider development in Rust (`fips-provider` feature is a future stub)

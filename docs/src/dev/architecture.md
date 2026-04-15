@@ -22,8 +22,10 @@ native-ossl/                   ← workspace root
 │       ├── digest.rs          ← DigestAlg, DigestCtx
 │       ├── cipher.rs          ← CipherAlg, CipherCtx<Dir>, AeadEncryptCtx, AeadDecryptCtx
 │       ├── mac.rs             ← MacAlg, MacCtx, HmacCtx, CmacCtx
-│       ├── pkey.rs            ← Pkey<T>, SignInit, Signer, Verifier, DeriveCtx, KeygenCtx
-│       ├── kdf.rs             ← KdfAlg, KdfCtx, HkdfBuilder, Pbkdf2Builder, ScryptBuilder
+│       ├── pkey.rs            ← Pkey<T>, SignInit, Signer, Verifier, DeriveCtx, KeygenCtx,
+│       │                           PkeyEncryptCtx, PkeyDecryptCtx, EncapCtx, DecapCtx
+│       ├── kdf.rs             ← KdfAlg, KdfCtx, HkdfBuilder, Pbkdf2Builder, ScryptBuilder,
+│       │                           SshkdfBuilder, KbkdfBuilder
 │       ├── rand.rs            ← Rand, RandAlg, RandCtx
 │       ├── x509.rs            ← X509, X509Name, X509NameOwned, X509Builder
 │       └── ssl.rs             ← SslCtx, Ssl, SslSession, SslIoError
@@ -169,11 +171,31 @@ synchronization is needed because the queue is thread-local.
    and panics if the version is below 3.5.0.
 4. `allowlist_function` / `allowlist_type` — generate only what `native-ossl` uses,
    keeping the output small and the compilation fast.
+5. When `OPENSSL_VERSION_NUMBER >= 0x4000_0000`, emits `cargo::rustc-cfg=ossl400`
+   and `cargo::metadata=OSSL400=1`. The metadata entry propagates to dependent
+   crates as the `DEP_SSL_OSSL400` environment variable (via the `links = "ssl"`
+   manifest key).
+
+### `native-ossl/build.rs`
+
+Re-emits the `ossl400` cfg flag for the safe wrapper crate:
+
+1. Declares `ossl400` as a known cfg name (`cargo::rustc-check-cfg=cfg(ossl400)`)
+   so the `unexpected_cfgs` lint is always satisfied.
+2. Reads `DEP_SSL_OSSL400` (set by `native-ossl-sys` via `cargo::metadata`) and,
+   if present, emits `cargo::rustc-cfg=ossl400` so that `#[cfg(ossl400)]` gates in
+   `native-ossl/src/` are active.
 
 ### Version Policy
 
-Minimum: OpenSSL 3.5.0. No `#[cfg]` version-split flags are emitted. The codebase
-assumes 3.5 features are always available, including ML-KEM, ML-DSA, and SLH-DSA.
+Minimum: OpenSSL 3.5.0. One version-split cfg flag is emitted:
+
+| cfg flag | Condition | APIs gated |
+|----------|-----------|-----------|
+| `ossl400` | `OPENSSL_VERSION_NUMBER >= 0x4000_0000` | `DigestCtx::serialize_size`, `DigestCtx::serialize`, `DigestCtx::deserialize` |
+
+All OpenSSL 3.5 features are assumed unconditionally available, including
+ML-KEM, ML-DSA, and SLH-DSA.
 
 ### Cargo Features
 

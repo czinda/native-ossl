@@ -168,8 +168,10 @@ impl<Dir: sealed::Direction> CipherCtx<Dir> {
     where
         Dir: IsEncrypt,
     {
-        let block_size =
-            unsafe { sys::EVP_CIPHER_CTX_get_block_size(self.ptr) } as usize;
+        let block_size = usize::try_from(unsafe {
+            sys::EVP_CIPHER_CTX_get_block_size(self.ptr)
+        })
+        .unwrap_or(0);
         let max = input.len() + block_size;
         let mut out = vec![0u8; max];
         let n = self.update(input, &mut out)?;
@@ -251,7 +253,7 @@ impl IsEncrypt for Encrypt {
         input: &[u8],
         output: &mut [u8],
     ) -> Result<usize, ErrorStack> {
-        let inl = i32::try_from(input.len()).expect("input too large for EVP_EncryptUpdate");
+        let inl = i32::try_from(input.len()).map_err(|_| ErrorStack::drain())?;
         let mut outl: i32 = 0;
         crate::ossl_call!(sys::EVP_EncryptUpdate(
             ctx,
@@ -283,7 +285,7 @@ impl IsEncrypt for Decrypt {
         input: &[u8],
         output: &mut [u8],
     ) -> Result<usize, ErrorStack> {
-        let inl = i32::try_from(input.len()).expect("input too large for EVP_DecryptUpdate");
+        let inl = i32::try_from(input.len()).map_err(|_| ErrorStack::drain())?;
         let mut outl: i32 = 0;
         crate::ossl_call!(sys::EVP_DecryptUpdate(
             ctx,

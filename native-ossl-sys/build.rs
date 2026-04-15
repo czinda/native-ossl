@@ -679,7 +679,7 @@ fn main() {
     // against the non-public OpenSSL headers to expose EVP_SIGNATURE vtable
     // internals, PROV_CTX helpers, and ossl_prov_* functions needed by a FIPS
     // provider implementation.
-    if cfg!(feature = "fips-provider") {
+    if std::env::var("CARGO_FEATURE_FIPS_PROVIDER").is_ok() {
         build_fips_bindings(&lib, &out_dir);
     }
 

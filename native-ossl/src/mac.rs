@@ -310,11 +310,15 @@ impl CmacCtx {
         // Workaround: use OSSL_CIPHER_PARAM_NAME if available.
         // For the test, just hardcode based on the cipher's key_len.
         let key_len = cipher.key_len();
+        // Map key length to the corresponding AES-CBC cipher name.
+        // Return Err for any length that does not correspond to a known AES variant
+        // rather than silently using the wrong algorithm.
+        // TODO: replace with CipherAlg::name() via EVP_CIPHER_get0_name once available.
         let cipher_name: &std::ffi::CStr = match key_len {
             16 => c"AES-128-CBC",
             24 => c"AES-192-CBC",
-            // 32 and unknown key lengths both default to AES-256-CBC.
-            _ => c"AES-256-CBC",
+            32 => c"AES-256-CBC",
+            _ => return Err(ErrorStack::drain()),
         };
 
         let params = crate::params::ParamBuilder::new()?

@@ -135,18 +135,15 @@ impl<'a> MemBioBuf<'a> {
     ///
     /// OpenSSL reads from `data` directly; no copy occurs.
     ///
-    /// # Panics
-    ///
-    /// Panics if `data.len() > i32::MAX` (effectively impossible on 64-bit targets).
-    ///
     /// # Errors
     ///
-    /// Returns `Err` if OpenSSL cannot allocate the BIO wrapper.
+    /// Returns `Err` if OpenSSL cannot allocate the BIO wrapper, or if
+    /// `data.len()` exceeds `i32::MAX`.
     pub fn new(data: &'a [u8]) -> Result<Self, ErrorStack> {
         // BIO_new_mem_buf reads from the caller's slice directly.
         // -1 means use data.len() (NUL-terminated string convention is not used here
         // because we pass the explicit length).
-        let len = i32::try_from(data.len()).expect("slice too large for BIO_new_mem_buf");
+        let len = i32::try_from(data.len()).map_err(|_| ErrorStack::drain())?;
         let ptr = unsafe { sys::BIO_new_mem_buf(data.as_ptr().cast(), len) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());

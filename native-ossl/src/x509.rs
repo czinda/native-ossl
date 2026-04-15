@@ -86,14 +86,12 @@ impl X509 {
     ///
     /// Zero-copy: parses from the caller's slice without an intermediate buffer.
     ///
-    /// # Panics
-    ///
-    /// Panics if `der.len()` exceeds `i64::MAX` (practically impossible).
-    ///
     /// # Errors
+    ///
+    /// Returns `Err` if the DER is malformed, or if `der.len()` exceeds `i64::MAX`.
     pub fn from_der(der: &[u8]) -> Result<Self, ErrorStack> {
         let mut der_ptr = der.as_ptr();
-        let len = i64::try_from(der.len()).expect("DER slice too large for i64");
+        let len = i64::try_from(der.len()).map_err(|_| ErrorStack::drain())?;
         let ptr = unsafe {
             sys::d2i_X509(
                 std::ptr::null_mut(),
@@ -350,7 +348,8 @@ impl X509NameEntry<'_> {
         if asn1.is_null() {
             return &[];
         }
-        asn1_string_data(asn1)
+        // SAFETY: asn1 is valid for 'name (guaranteed by self._owner PhantomData).
+        unsafe { asn1_string_data(asn1) }
     }
 }
 
@@ -385,8 +384,9 @@ impl X509Extension<'_> {
         if asn1.is_null() {
             return &[];
         }
+        // SAFETY: asn1 is valid for 'cert (guaranteed by self._owner PhantomData).
         // ASN1_OCTET_STRING is typedef'd to ASN1_STRING — cast is safe.
-        asn1_string_data(asn1.cast())
+        unsafe { asn1_string_data(asn1.cast()) }
     }
 }
 
@@ -417,15 +417,15 @@ impl X509NameOwned {
     ///
     /// # Panics
     ///
-    /// Panics if `value.len()` exceeds `i32::MAX`.
-    ///
     /// # Errors
+    ///
+    /// Returns `Err` if the field cannot be added, or if `value.len()` exceeds `i32::MAX`.
     pub fn add_entry_by_txt(
         &mut self,
         field: &CStr,
         value: &[u8],
     ) -> Result<(), ErrorStack> {
-        let len = i32::try_from(value.len()).expect("name entry value too large");
+        let len = i32::try_from(value.len()).map_err(|_| ErrorStack::drain())?;
         // MBSTRING_UTF8 = 0x1000 → encode value as UTF-8.
         let rc = unsafe {
             sys::X509_NAME_add_entry_by_txt(
@@ -922,15 +922,21 @@ fn asn1_time_to_str(t: *const sys::ASN1_TIME) -> Option<String> {
 }
 
 /// Extract the raw data bytes from an `ASN1_STRING*`.
-fn asn1_string_data(asn1: *const sys::ASN1_STRING) -> &'static [u8] {
-    let len = usize::try_from(unsafe { sys::ASN1_STRING_length(asn1) }).unwrap_or(0);
-    let ptr = unsafe { sys::ASN1_STRING_get0_data(asn1) };
+///
+/// # Safety
+///
+/// `asn1` must be a valid, non-null pointer for at least the duration of
+/// lifetime `'a`.  The caller is responsible for ensuring the returned slice
+/// does not outlive the owning ASN1 object.  Call sites bind the true lifetime
+/// through their own `&self` borrow and `PhantomData` fields.
+unsafe fn asn1_string_data<'a>(asn1: *const sys::ASN1_STRING) -> &'a [u8] {
+    let len = usize::try_from(sys::ASN1_STRING_length(asn1)).unwrap_or(0);
+    let ptr = sys::ASN1_STRING_get0_data(asn1);
     if ptr.is_null() || len == 0 {
         return &[];
     }
-    // SAFETY: ptr is valid for `len` bytes for the lifetime of the owning object.
-    // The caller (entry/extension methods) ties the lifetime via PhantomData.
-    unsafe { std::slice::from_raw_parts(ptr, len) }
+    // SAFETY: ptr is valid for `len` bytes; lifetime 'a is upheld by the caller.
+    std::slice::from_raw_parts(ptr, len)
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

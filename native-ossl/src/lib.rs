@@ -12,3 +12,4 @@ pub mod params;
 pub mod pkey;
 pub mod rand;
 pub mod ssl;
+pub mod util;

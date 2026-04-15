@@ -630,6 +630,7 @@ struct OsslPaths {
 /// When the variable is absent the function falls back to `pkg-config`.
 fn discover_openssl() -> OsslPaths {
     println!("cargo:rerun-if-env-changed=NATIVE_OSSL_OPENSSL_SOURCES");
+    println!("cargo:rerun-if-env-changed=KRYOPTIC_OPENSSL_SOURCES");
 
     if let Ok(sources) = std::env::var("NATIVE_OSSL_OPENSSL_SOURCES") {
         let base = std::path::PathBuf::from(&sources)
@@ -643,6 +644,26 @@ fn discover_openssl() -> OsslPaths {
         assert!(
             include.exists(),
             "NATIVE_OSSL_OPENSSL_SOURCES: no include/ directory at {}",
+            include.display()
+        );
+
+        println!("cargo:rustc-link-search=native={}", base.display());
+        println!("cargo:rustc-link-lib=static=crypto");
+        println!("cargo:rerun-if-changed={}/libcrypto.a", base.display());
+
+        OsslPaths {
+            include_paths: vec![include],
+        }
+    } else if let Ok(sources) = std::env::var("KRYOPTIC_OPENSSL_SOURCES") {
+        let base = std::path::PathBuf::from(&sources)
+            .canonicalize()
+            .unwrap_or_else(|e| {
+                panic!("KRYOPTIC_OPENSSL_SOURCES={sources}: cannot canonicalize: {e}")
+            });
+        let include = base.join("include");
+        assert!(
+            include.exists(),
+            "KRYOPTIC_OPENSSL_SOURCES: no include/ directory at {}",
             include.display()
         );
 

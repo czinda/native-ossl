@@ -47,11 +47,9 @@ export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig"
 
 ## Usage
 
-The crate is not yet published to crates.io. Add it as a path or git dependency:
-
 ```toml
 [dependencies]
-native-ossl = { path = "../native-ossl" }
+native-ossl = { version = "0.1" }
 ```
 
 ### SHA-256

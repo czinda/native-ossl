@@ -250,6 +250,37 @@ impl<'a> ParamBuilder<'a> {
         Ok(self)
     }
 
+    /// Push a BIGNUM parameter from big-endian bytes.
+    ///
+    /// Converts `bigendian_bytes` to an OpenSSL `BIGNUM` and pushes it into the
+    /// builder.  The `BIGNUM` is copied into the builder's internal storage so
+    /// the caller's slice is not referenced after this call returns.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the allocation fails or the push fails.
+    pub fn push_bn(self, key: &CStr, bigendian_bytes: &[u8]) -> Result<Self, ErrorStack> {
+        // BN_bin2bn converts big-endian bytes into a newly allocated BIGNUM.
+        let bn = unsafe {
+            sys::BN_bin2bn(
+                bigendian_bytes.as_ptr(),
+                // len is int in C; values >2 GiB are pathological for key material.
+                bigendian_bytes.len() as std::os::raw::c_int,
+                ptr::null_mut(),
+            )
+        };
+        if bn.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        // OSSL_PARAM_BLD_push_BN copies the BIGNUM value; free our temporary.
+        let rc = unsafe { sys::OSSL_PARAM_BLD_push_BN(self.ptr, key.as_ptr(), bn) };
+        unsafe { sys::BN_free(bn) };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
     /// Finalise the builder and return the `Params` array.
     ///
     /// Consumes the builder.  The returned `Params` must outlive any borrowed
@@ -283,6 +314,187 @@ impl Drop for ParamBuilder<'_> {
         if !self.ptr.is_null() {
             unsafe { sys::OSSL_PARAM_BLD_free(self.ptr) };
         }
+    }
+}
+
+// ── Private BigNum helper ─────────────────────────────────────────────────────
+
+struct Bn(*mut sys::BIGNUM);
+
+impl Bn {
+    /// Convert this `BIGNUM` to a big-endian byte vector.
+    fn to_bigendian_vec(&self) -> Vec<u8> {
+        let nbits = unsafe { sys::BN_num_bits(self.0) };
+        let nbytes = (nbits as usize + 7) / 8;
+        if nbytes == 0 {
+            return Vec::new();
+        }
+        let mut out = vec![0u8; nbytes];
+        // BN_bn2bin writes exactly nbytes; returns nbytes on success.
+        unsafe { sys::BN_bn2bin(self.0, out.as_mut_ptr()) };
+        out
+    }
+}
+
+impl Drop for Bn {
+    fn drop(&mut self) {
+        unsafe { sys::BN_free(self.0) };
+    }
+}
+
+// ── Params — getters and ownership transfer ───────────────────────────────────
+
+impl<'a> Params<'a> {
+    /// Adopt an OpenSSL-allocated `OSSL_PARAM` array, taking ownership.
+    ///
+    /// The array will be freed with `OSSL_PARAM_free` on drop.  Use this to
+    /// wrap arrays returned by functions such as `EVP_PKEY_todata`.
+    ///
+    /// # Safety
+    ///
+    /// `ptr` must be a valid, `OSSL_PARAM_END`-terminated array allocated by
+    /// OpenSSL.  After this call the caller must not use or free `ptr`.
+    #[must_use]
+    pub unsafe fn from_owned_ptr(ptr: *mut sys::OSSL_PARAM) -> Params<'static> {
+        Params { ptr, _lifetime: PhantomData }
+    }
+
+    /// Return a mutable pointer to the first `OSSL_PARAM` element.
+    ///
+    /// Pass to functions such as `EVP_PKEY_get_params` that fill a
+    /// pre-prepared query array.
+    #[must_use]
+    pub fn as_mut_ptr(&mut self) -> *mut sys::OSSL_PARAM {
+        self.ptr
+    }
+
+    /// Return `true` if a parameter with the given name exists in this array.
+    #[must_use]
+    pub fn has_param(&self, key: &CStr) -> bool {
+        !unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) }.is_null()
+    }
+
+    /// Locate `key` and read its value as an `i32`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the key is not found or the value cannot be converted.
+    pub fn get_int(&self, key: &CStr) -> Result<i32, ErrorStack> {
+        let elem = unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) };
+        if elem.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let mut val: std::os::raw::c_int = 0;
+        crate::ossl_call!(sys::OSSL_PARAM_get_int(elem, std::ptr::addr_of_mut!(val)))?;
+        Ok(val)
+    }
+
+    /// Locate `key` and read its value as a `u32`.
+    ///
+    /// # Errors
+    pub fn get_uint(&self, key: &CStr) -> Result<u32, ErrorStack> {
+        let elem = unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) };
+        if elem.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let mut val: std::os::raw::c_uint = 0;
+        crate::ossl_call!(sys::OSSL_PARAM_get_uint(elem, std::ptr::addr_of_mut!(val)))?;
+        Ok(val)
+    }
+
+    /// Locate `key` and read its value as a `usize`.
+    ///
+    /// # Errors
+    pub fn get_size_t(&self, key: &CStr) -> Result<usize, ErrorStack> {
+        let elem = unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) };
+        if elem.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let mut val: usize = 0;
+        crate::ossl_call!(sys::OSSL_PARAM_get_size_t(elem, std::ptr::addr_of_mut!(val)))?;
+        Ok(val)
+    }
+
+    /// Locate `key` and read its value as an `i64`.
+    ///
+    /// # Errors
+    pub fn get_i64(&self, key: &CStr) -> Result<i64, ErrorStack> {
+        let elem = unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) };
+        if elem.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let mut val: i64 = 0;
+        crate::ossl_call!(sys::OSSL_PARAM_get_int64(elem, std::ptr::addr_of_mut!(val)))?;
+        Ok(val)
+    }
+
+    /// Locate `key` and read its value as a `u64`.
+    ///
+    /// # Errors
+    pub fn get_u64(&self, key: &CStr) -> Result<u64, ErrorStack> {
+        let elem = unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) };
+        if elem.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let mut val: u64 = 0;
+        crate::ossl_call!(sys::OSSL_PARAM_get_uint64(elem, std::ptr::addr_of_mut!(val)))?;
+        Ok(val)
+    }
+
+    /// Locate `key` and read it as BIGNUM, returning big-endian bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the key is not found or is not a BIGNUM parameter.
+    pub fn get_bn(&self, key: &CStr) -> Result<Vec<u8>, ErrorStack> {
+        let elem = unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) };
+        if elem.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let mut bn_ptr: *mut sys::BIGNUM = ptr::null_mut();
+        crate::ossl_call!(sys::OSSL_PARAM_get_BN(elem, std::ptr::addr_of_mut!(bn_ptr)))?;
+        let bn = Bn(bn_ptr);
+        Ok(bn.to_bigendian_vec())
+    }
+
+    /// Locate `key` and return a borrowed slice of its octet-string data.
+    ///
+    /// The returned slice is valid for the lifetime of `self`.
+    ///
+    /// # Errors
+    pub fn get_octet_string(&self, key: &CStr) -> Result<&[u8], ErrorStack> {
+        let elem = unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) };
+        if elem.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let mut p: *const std::os::raw::c_void = ptr::null();
+        let mut len: usize = 0;
+        crate::ossl_call!(sys::OSSL_PARAM_get_octet_string_ptr(
+            elem,
+            std::ptr::addr_of_mut!(p),
+            std::ptr::addr_of_mut!(len),
+        ))?;
+        // SAFETY: p points into the OSSL_PARAM array owned by self; valid for &self lifetime.
+        Ok(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), len) })
+    }
+
+    /// Locate `key` and return a borrowed `CStr` of its UTF-8 string data.
+    ///
+    /// The returned reference is valid for the lifetime of `self`.
+    ///
+    /// # Errors
+    pub fn get_utf8_string(&self, key: &CStr) -> Result<&CStr, ErrorStack> {
+        let elem = unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) };
+        if elem.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let mut p: *const std::os::raw::c_char = ptr::null();
+        crate::ossl_call!(sys::OSSL_PARAM_get_utf8_string_ptr(
+            elem,
+            std::ptr::addr_of_mut!(p),
+        ))?;
+        // SAFETY: p points into the OSSL_PARAM array owned by self; valid for &self lifetime.
+        Ok(unsafe { CStr::from_ptr(p) })
     }
 }
 

@@ -39,6 +39,8 @@ fn allow_error_param_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "ERR_error_string",
         "ERR_reason_error_string",
         "ERR_lib_error_string",
+        "ERR_set_mark",
+        "ERR_pop_to_mark",
         "OSSL_ERR_STATE_new",
         "OSSL_ERR_STATE_save",
         "OSSL_ERR_STATE_restore",
@@ -284,6 +286,19 @@ fn allow_pkey_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "EVP_PKEY_fromdata_init",
         "EVP_PKEY_fromdata",
         "EVP_PKEY_todata",
+        // Raw (no-digest) sign / verify.
+        "EVP_PKEY_sign_init",
+        "EVP_PKEY_verify_init",
+        "EVP_PKEY_sign",
+        "EVP_PKEY_verify",
+        // Message-based sign / verify (OpenSSL 3.2+, always present at our 3.5 floor).
+        "EVP_PKEY_sign_message_init",
+        "EVP_PKEY_verify_message_init",
+        "EVP_PKEY_sign_message_update",
+        "EVP_PKEY_verify_message_update",
+        "EVP_PKEY_sign_message_final",
+        "EVP_PKEY_verify_message_final",
+        "EVP_PKEY_CTX_set_signature",
     ] {
         b = b.allowlist_item(sym);
     }
@@ -318,6 +333,17 @@ fn allow_bignum_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         b = b.allowlist_function(sym);
     }
     b.allowlist_type("BIGNUM")
+}
+
+fn allow_signature_syms(mut b: bindgen::Builder) -> bindgen::Builder {
+    for sym in [
+        "EVP_SIGNATURE_fetch",
+        "EVP_SIGNATURE_free",
+        "EVP_SIGNATURE_up_ref",
+    ] {
+        b = b.allowlist_item(sym);
+    }
+    b.allowlist_type("EVP_SIGNATURE")
 }
 
 fn allow_x509_syms(mut b: bindgen::Builder) -> bindgen::Builder {
@@ -493,6 +519,7 @@ fn main() {
     builder = allow_mac_rand_syms(builder);
     builder = allow_pkey_syms(builder);
     builder = allow_bignum_syms(builder);
+    builder = allow_signature_syms(builder);
     builder = allow_kdf_syms(builder);
     builder = allow_x509_syms(builder);
     builder = allow_ssl_syms(builder);

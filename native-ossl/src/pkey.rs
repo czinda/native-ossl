@@ -587,3 +587,70 @@ fn alloc_digest_ctx() -> Result<crate::digest::DigestCtx, ErrorStack> {
     Ok(unsafe { crate::digest::DigestCtx::from_ptr(ctx_ptr) })
 }
 
+// ── DeriveCtx — ECDH / DH key agreement ──────────────────────────────────────
+
+/// Asymmetric key-agreement context (`EVP_PKEY_CTX` in derive mode).
+pub struct DeriveCtx {
+    ptr: *mut sys::EVP_PKEY_CTX,
+}
+
+impl DeriveCtx {
+    /// Create a derive context from a private key.
+    ///
+    /// # Errors
+    pub fn new(key: &Pkey<Private>) -> Result<Self, ErrorStack> {
+        let ptr = unsafe {
+            sys::EVP_PKEY_CTX_new_from_pkey(std::ptr::null_mut(), key.ptr, std::ptr::null())
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        crate::ossl_call!(sys::EVP_PKEY_derive_init(ptr)).map_err(|e| {
+            unsafe { sys::EVP_PKEY_CTX_free(ptr) };
+            e
+        })?;
+        Ok(DeriveCtx { ptr })
+    }
+
+    /// Set the peer's public key.
+    ///
+    /// # Errors
+    pub fn set_peer(&mut self, peer: &Pkey<Public>) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_PKEY_derive_set_peer(self.ptr, peer.ptr))
+    }
+
+    /// Derive the shared secret into `out`.
+    ///
+    /// Returns the number of bytes written.
+    ///
+    /// # Errors
+    pub fn derive(&mut self, out: &mut [u8]) -> Result<usize, ErrorStack> {
+        let mut len = out.len();
+        crate::ossl_call!(sys::EVP_PKEY_derive(
+            self.ptr,
+            out.as_mut_ptr(),
+            std::ptr::addr_of_mut!(len)
+        ))?;
+        Ok(len)
+    }
+
+    /// Query the required output length (call with empty slice).
+    ///
+    /// # Errors
+    pub fn derive_len(&mut self) -> Result<usize, ErrorStack> {
+        let mut len: usize = 0;
+        crate::ossl_call!(sys::EVP_PKEY_derive(
+            self.ptr,
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(len)
+        ))?;
+        Ok(len)
+    }
+}
+
+impl Drop for DeriveCtx {
+    fn drop(&mut self) {
+        unsafe { sys::EVP_PKEY_CTX_free(self.ptr) };
+    }
+}
+

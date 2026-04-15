@@ -1,0 +1,210 @@
+# Architecture
+
+## Crate Layout
+
+```
+native-ossl/                   ← workspace root
+├── Cargo.toml                 ← [workspace] members, shared lint config
+│
+├── native-ossl-sys/           ← raw FFI layer (unsafe only)
+│   ├── Cargo.toml             ← links = "ssl"
+│   ├── build.rs               ← pkg-config + bindgen + version gate
+│   └── src/lib.rs             ← #![allow(...)] + include!(bindings.rs)
+│
+├── native-ossl/               ← safe Rust wrappers (public API)
+│   ├── Cargo.toml
+│   └── src/
+│       ├── lib.rs             ← pub use; pedantic lints active
+│       ├── error.rs           ← Error, ErrorStack, ossl_call!, ossl_ptr!
+│       ├── lib_ctx.rs         ← LibCtx (OSSL_LIB_CTX), Provider
+│       ├── params.rs          ← ParamBuilder<'_>, Params<'_>
+│       ├── bio.rs             ← MemBio, MemBioBuf<'a>, Bio
+│       ├── digest.rs          ← DigestAlg, DigestCtx
+│       ├── cipher.rs          ← CipherAlg, CipherCtx<Dir>, AeadEncryptCtx, AeadDecryptCtx
+│       ├── mac.rs             ← MacAlg, MacCtx, HmacCtx, CmacCtx
+│       ├── pkey.rs            ← Pkey<T>, SignInit, Signer, Verifier, DeriveCtx, KeygenCtx
+│       ├── kdf.rs             ← KdfAlg, KdfCtx, HkdfBuilder, Pbkdf2Builder, ScryptBuilder
+│       ├── rand.rs            ← Rand, RandAlg, RandCtx
+│       ├── x509.rs            ← X509, X509Name, X509NameOwned, X509Builder
+│       └── ssl.rs             ← SslCtx, Ssl, SslSession, SslIoError
+│
+└── examples/
+    └── encrypt-demo/          ← hybrid RSA-OAEP + AES-256-GCM demo
+```
+
+## Module Dependency Order
+
+```
+native-ossl-sys   (FFI; no safe abstractions)
+       ↑
+native-ossl
+  ├── error       (no deps within crate)
+  ├── lib_ctx     → error
+  ├── params      → error
+  ├── bio         → error
+  ├── digest      → error, params, lib_ctx
+  ├── cipher      → error, params, lib_ctx
+  ├── mac         → error, params, lib_ctx, digest (for HmacCtx)
+  ├── rand        → error, params, lib_ctx
+  ├── pkey        → error, params, bio, lib_ctx, digest (for Signer/Verifier)
+  ├── kdf         → error, params, digest
+  ├── x509        → error, params, bio, pkey, lib_ctx
+  └── ssl         → error, params, bio, pkey, x509, lib_ctx
+```
+
+Build and review modules in this order when extending the crate.
+
+## Guiding Principles
+
+### P1 — Own or Borrow, Never Copy Unnecessarily
+
+The C API takes `(const void *data, size_t len)`. Rust `&[u8]` maps directly with no
+intermediate allocation. Input data is always borrowed (`&[u8]`). Output is either:
+- caller-provided `&mut [u8]` — zero-copy into caller's memory, or
+- freshly allocated `Vec<u8>` — only when the output size is not known at the call site.
+
+### P2 — Ownership Dictated by Whether `_up_ref` Exists
+
+| C type | Has `_up_ref`? | Rust ownership |
+|--------|--------------|----------------|
+| `EVP_MD_CTX` | No | Exclusive; `!Clone` |
+| `EVP_CIPHER_CTX` | No | Exclusive; `!Clone` |
+| `EVP_PKEY_CTX` | No | Exclusive; `!Clone` |
+| `EVP_MAC_CTX` | No | Exclusive; `dup()` ok |
+| `EVP_RAND_CTX` | Yes | `Clone` via `up_ref` |
+| `BIO` | Yes | `Clone` via `up_ref` |
+| `X509` | Yes | `Clone` via `up_ref` |
+| `EVP_PKEY` | Yes | `Clone` via `up_ref` |
+| `SSL_CTX` | Yes | `Clone` via `up_ref` |
+| `SSL_SESSION` | Yes | `Clone` via `up_ref` |
+| `EVP_MD` (alg) | Yes (fetch-owned) | `Clone` via `up_ref` |
+| `EVP_CIPHER` (alg) | Yes (fetch-owned) | `Clone` via `up_ref` |
+| `OSSL_LIB_CTX` | No public API | `Arc<LibCtx>` |
+
+Stateful contexts without `_up_ref` must never be shared. All mutating operations
+take `&mut self`.
+
+### P3 — Typestate for Compile-Time Correctness
+
+Where the C API has distinct init functions that lock in a direction or key type,
+Rust uses zero-sized marker types:
+
+```rust
+pub struct Encrypt;
+pub struct Decrypt;
+pub struct CipherCtx<Dir> { /* ... */ }
+```
+
+Calling `EVP_EncryptUpdate` on a decrypt context is undefined behaviour in C.
+`CipherCtx<Encrypt>` vs `CipherCtx<Decrypt>` prevents this at compile time.
+
+Key visibility uses a sealed trait hierarchy:
+
+```
+HasPrivate: HasPublic: HasParams
+    │           │           │
+  Private     Public      Params
+```
+
+A `Pkey<Private>` is accepted wherever `HasPublic` or `HasParams` is required.
+You cannot extract private material from a `Pkey<Public>`.
+
+### P4 — Query Before Create
+
+Algorithm descriptors expose metadata before any stateful context is allocated:
+
+```rust
+let alg = DigestAlg::fetch(c"SHA2-256", None)?;
+let size = alg.output_len();     // query before allocating
+let mut buf = vec![0u8; size];
+let mut ctx = alg.new_context()?;
+ctx.update(data)?;
+ctx.finish(&mut buf)?;
+```
+
+### P5 — Named Structs for Multi-Output and Multi-Parameter APIs
+
+When a function would take more than ~4 parameters (triggering
+`clippy::too_many_arguments`) or return a tuple of two or more values, introduce a
+named struct. These lints are never suppressed; the fix is always a struct:
+
+```rust
+// Instead of -> Result<(Vec<u8>, Vec<u8>), ErrorStack>:
+pub struct EncapResult {
+    pub wrapped_key:   Vec<u8>,
+    pub shared_secret: Vec<u8>,
+}
+pub fn encapsulate(&mut self) -> Result<EncapResult, ErrorStack>;
+
+// Instead of fn generate(out, strength, pred_res, adin):
+pub struct GenerateRequest<'a> {
+    pub strength: u32,
+    pub prediction_resistance: bool,
+    pub additional_input: Option<&'a [u8]>,
+}
+```
+
+### P6 — Algorithm Names as `&CStr`
+
+OpenSSL 3.x identifies algorithms by name string, not numeric IDs. Rust uses:
+- `c"SHA2-256"` literal syntax (Rust 1.77+) at call sites
+- `None` for the default property query
+- Explicit property strings (`c"fips=yes"`) when isolation is required
+
+### P7 — Error Propagation via `ErrorStack`
+
+Every public function that calls into OpenSSL returns `Result<T, ErrorStack>`. On
+failure, the full per-thread OpenSSL error queue is drained into `ErrorStack`. No
+synchronization is needed because the queue is thread-local.
+
+## Build System
+
+### `native-ossl-sys/build.rs`
+
+1. `pkg_config::Config::new().atleast_version("3.5.0").probe("openssl")` — locate
+   the system OpenSSL and verify the minimum version.
+2. `bindgen::Builder` — generate bindings from `<openssl/evp.h>`,
+   `<openssl/err.h>`, `<openssl/x509.h>`, `<openssl/ssl.h>`, etc.
+3. `OsslCallbacks::int_macro` — reads `OPENSSL_VERSION_NUMBER` from the C macro
+   and panics if the version is below 3.5.0.
+4. `allowlist_function` / `allowlist_type` — generate only what `native-ossl` uses,
+   keeping the output small and the compilation fast.
+
+### Version Policy
+
+Minimum: OpenSSL 3.5.0. No `#[cfg]` version-split flags are emitted. The codebase
+assumes 3.5 features are always available, including ML-KEM, ML-DSA, and SLH-DSA.
+
+### Cargo Features
+
+| Feature | Default | Effect |
+|---------|---------|--------|
+| `dynamic` | yes | Link against system OpenSSL |
+| `vendored` | no | Build from `NATIVE_OSSL_OPENSSL_SOURCES` env |
+| `fips` | no | Link `libfips.a` instead of `libcrypto.a` |
+
+## Lint Configuration
+
+Pedantic Clippy lints are active across the entire workspace. The only exception is
+`native-ossl-sys/src/lib.rs`, which suppresses all lints on bindgen-generated code.
+
+Two lints are **never** suppressed: `too_many_arguments` and `type_complexity`.
+The correct fix is always a named struct with `Default`. See principle P5.
+
+`#[must_use]` is applied to:
+- Terminal builder methods (`build()`, `derive()`, `finish()`)
+- Property query methods that return primitives
+- Constructors and allocating functions
+
+## Known Scope Limitations (v0.1)
+
+The following are out of scope for the initial release:
+
+- OCSP — requires HTTP client integration
+- PKCS#12 — PFX import/export
+- CRL parsing and revocation checking
+- X.509 chain verification (`X509_STORE` / `X509_STORE_CTX`)
+- QUIC — separate connection model
+- Engines — deprecated in OpenSSL 3.x; use providers
+- Async I/O — `Ssl` is synchronous; async wrappers are a separate crate concern
+- Custom provider development in Rust

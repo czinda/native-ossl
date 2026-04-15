@@ -379,6 +379,7 @@ impl std::ops::Deref for GlobalRandCtx {
 #[cfg(ossl320)]
 impl GlobalRandCtx {
     /// Borrow as `&RandCtx` for use as the `parent` argument in [`RandCtx::new`].
+    #[must_use]
     pub fn as_rand_ctx(&self) -> &RandCtx {
         &self.0
     }

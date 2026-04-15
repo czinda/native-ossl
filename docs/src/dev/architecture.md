@@ -240,7 +240,7 @@ ML-KEM, ML-DSA, SLH-DSA, and the full `EVP_PKEY_sign_message_*` /
 | `dynamic` | yes | Link against system OpenSSL |
 | `vendored` | no | Build from `NATIVE_OSSL_OPENSSL_SOURCES` env |
 | `fips` | no | Link `libfips.a` instead of `libcrypto.a` |
-| `fips-provider` | no | Enable bindings for non-public provider-internal headers (future) |
+| `fips-provider` | no | Enable bindings for non-public provider-internal headers (x86_64 Linux) |
 
 `fips-provider` is declared in both `native-ossl` and `native-ossl-sys`. It
 is intended for code that implements a FIPS provider, not for ordinary code that

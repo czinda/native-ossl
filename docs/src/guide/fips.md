@@ -127,24 +127,34 @@ native-ossl = { version = "0.1", features = ["fips-provider"] }
 This feature is **not needed** for ordinary application code that runs in FIPS
 mode. Enable it only if you are writing a FIPS provider implementation.
 
-### What `fips-provider` will eventually unlock
+### What `fips-provider` provides
 
-The feature is declared but its full implementation is pending. It will
-eventually provide:
+Enabling this feature performs a second `bindgen` pass against the non-public
+OpenSSL headers (pointed to by `OPENSSL_SOURCE_DIR`) and exposes:
 
-- Non-opaque access to `EVP_SIGNATURE`, `EVP_PKEY`, and `PROV_CTX` bindgen
-  output
-- `prov_ctx_set_handle` / `prov_ctx_get_libctx`
-- `set_error_state` for provider self-test failure reporting
-- Internal `ossl_prov_is_running` check
+- **`ProviderSignatureCtx`** — vtable-based signature context that calls
+  `EVP_SIGNATURE` function pointers directly, bypassing `EVP_DigestSign*`
+  (which would cause a circular provider dependency inside a FIPS module).
+- **`prov_ctx_new` / `prov_ctx_free` / `prov_ctx_set_handle` / `prov_ctx_set_libctx` / `prov_ctx_get_libctx`** — wrappers around `ossl_prov_ctx_*`.
+- **`check_state_ok`** / **`set_error_state`** — `ossl_prov_is_running` and
+  `ossl_set_error_state` for provider self-test reporting.
+- **`Pkey<Private>::keydata()`** — reads the `void *keydata` pointer from an
+  `EVP_PKEY`, needed to pass provider-side key material to vtable functions.
+- **`ProvCtx`** / **`OSSL_CORE_HANDLE`** — type aliases re-exported from
+  `native_ossl_sys::fips_internal`.
 
-These APIs require the OpenSSL source tree (not just installed headers) because
-they are declared in non-public headers such as `crypto/evp.h`,
-`prov/provider_ctx.h`, and `internal/provider.h`. A future `OPENSSL_SOURCE_DIR`
-environment variable will point the build system to those headers.
+These APIs require the OpenSSL source tree because they are declared in
+non-public headers (`crypto/evp.h`, `prov/provider_ctx.h`, `internal/provider.h`).
+Set `OPENSSL_SOURCE_DIR` to the root of the OpenSSL source tree before building:
 
-Until the full implementation lands, enabling `fips-provider` has no effect
-beyond declaring the feature.
+```bash
+OPENSSL_SOURCE_DIR=~/src/openssl cargo build --features fips-provider
+```
+
+> **Platform note**: The `fips-provider` feature is currently verified for
+> x86_64 Linux only.  The hand-written `EVP_SIGNATURE` vtable layout and
+> `EVP_PKEY::keydata` offset are confirmed against OpenSSL 3.5.x on x86_64;
+> compile-time `offsetof` assertions for other architectures are planned.
 
 ## Testing with the FIPS Provider
 

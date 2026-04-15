@@ -1050,6 +1050,525 @@ impl Drop for DecapCtx {
     }
 }
 
+// ── RawSigner — pre-hashed / no-digest signing ───────────────────────────────
+
+/// Raw (no-digest) signing context wrapping `EVP_PKEY_CTX` after `EVP_PKEY_sign_init`.
+///
+/// Use this for algorithms where the caller has already hashed the data, such
+/// as raw ECDSA (data is the hash) or raw RSA with explicit padding.  For
+/// algorithms that hash internally, use [`Signer`] or [`MessageSigner`].
+///
+/// The context is reusable: after a successful [`sign`](Self::sign) call the
+/// init state is preserved, so the same padding parameters apply to further
+/// sign calls with the same key.
+pub struct RawSigner {
+    ctx: *mut sys::EVP_PKEY_CTX,
+}
+
+// SAFETY: EVP_PKEY_CTX is not thread-safe on a shared pointer, but
+// RawSigner owns its ctx exclusively and &mut self enforces single-caller.
+unsafe impl Send for RawSigner {}
+
+impl RawSigner {
+    /// Create and initialise a sign context (`EVP_PKEY_CTX_new_from_pkey` +
+    /// `EVP_PKEY_sign_init`).
+    ///
+    /// Pass `libctx = Some(ctx)` to restrict provider lookup to that library
+    /// context; `None` uses the key's own library context.
+    ///
+    /// # Errors
+    pub fn new(
+        key: &Pkey<Private>,
+        libctx: Option<&Arc<crate::lib_ctx::LibCtx>>,
+    ) -> Result<Self, ErrorStack> {
+        let lctx = libctx.map_or(std::ptr::null_mut(), |c| c.as_ptr());
+        let ptr = unsafe {
+            sys::EVP_PKEY_CTX_new_from_pkey(lctx, key.ptr, std::ptr::null())
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        crate::ossl_call!(sys::EVP_PKEY_sign_init(ptr)).map_err(|e| {
+            unsafe { sys::EVP_PKEY_CTX_free(ptr) };
+            e
+        })?;
+        Ok(RawSigner { ctx: ptr })
+    }
+
+    /// Apply parameters after init (e.g. RSA padding mode, salt length).
+    ///
+    /// # Errors
+    pub fn set_params(&mut self, params: &crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(self.ctx, params.as_ptr()))
+    }
+
+    /// Query the signature output size for the given input length.
+    ///
+    /// Calls `EVP_PKEY_sign` with a null output pointer — does not consume
+    /// the signing state.
+    ///
+    /// # Errors
+    pub fn sign_len(&mut self, tbs_len: usize) -> Result<usize, ErrorStack> {
+        let mut siglen: usize = 0;
+        crate::ossl_call!(sys::EVP_PKEY_sign(
+            self.ctx,
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(siglen),
+            std::ptr::null(),
+            tbs_len,
+        ))?;
+        Ok(siglen)
+    }
+
+    /// Sign pre-hashed data into `sig`.  Returns the number of bytes written.
+    ///
+    /// `sig.len()` must be >= `sign_len(tbs.len())`.
+    ///
+    /// # Errors
+    pub fn sign(&mut self, tbs: &[u8], sig: &mut [u8]) -> Result<usize, ErrorStack> {
+        let mut siglen = sig.len();
+        crate::ossl_call!(sys::EVP_PKEY_sign(
+            self.ctx,
+            sig.as_mut_ptr(),
+            std::ptr::addr_of_mut!(siglen),
+            tbs.as_ptr(),
+            tbs.len(),
+        ))?;
+        Ok(siglen)
+    }
+
+    /// Sign pre-hashed data, allocating the output buffer.
+    ///
+    /// Convenience wrapper around [`sign_len`](Self::sign_len) + [`sign`](Self::sign).
+    ///
+    /// # Errors
+    pub fn sign_alloc(&mut self, tbs: &[u8]) -> Result<Vec<u8>, ErrorStack> {
+        let siglen = self.sign_len(tbs.len())?;
+        let mut sig = vec![0u8; siglen];
+        let written = self.sign(tbs, &mut sig)?;
+        sig.truncate(written);
+        Ok(sig)
+    }
+}
+
+impl Drop for RawSigner {
+    fn drop(&mut self) {
+        unsafe { sys::EVP_PKEY_CTX_free(self.ctx) };
+    }
+}
+
+// ── RawVerifier — pre-hashed / no-digest verification ────────────────────────
+
+/// Raw (no-digest) verification context wrapping `EVP_PKEY_CTX` after
+/// `EVP_PKEY_verify_init`.
+///
+/// Mirror of [`RawSigner`] for the verification side.
+pub struct RawVerifier {
+    ctx: *mut sys::EVP_PKEY_CTX,
+}
+
+unsafe impl Send for RawVerifier {}
+
+impl RawVerifier {
+    /// Create and initialise a verify context.
+    ///
+    /// # Errors
+    pub fn new<T: HasPublic>(
+        key: &Pkey<T>,
+        libctx: Option<&Arc<crate::lib_ctx::LibCtx>>,
+    ) -> Result<Self, ErrorStack> {
+        let lctx = libctx.map_or(std::ptr::null_mut(), |c| c.as_ptr());
+        let ptr = unsafe {
+            sys::EVP_PKEY_CTX_new_from_pkey(lctx, key.ptr, std::ptr::null())
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        crate::ossl_call!(sys::EVP_PKEY_verify_init(ptr)).map_err(|e| {
+            unsafe { sys::EVP_PKEY_CTX_free(ptr) };
+            e
+        })?;
+        Ok(RawVerifier { ctx: ptr })
+    }
+
+    /// Apply parameters after init (e.g. RSA padding mode).
+    ///
+    /// # Errors
+    pub fn set_params(&mut self, params: &crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(self.ctx, params.as_ptr()))
+    }
+
+    /// Verify `sig` against pre-hashed `tbs`.  Returns `Ok(())` if valid.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the signature is invalid or on any OpenSSL error.
+    pub fn verify(&mut self, tbs: &[u8], sig: &[u8]) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_PKEY_verify(
+            self.ctx,
+            sig.as_ptr(),
+            sig.len(),
+            tbs.as_ptr(),
+            tbs.len(),
+        ))
+    }
+}
+
+impl Drop for RawVerifier {
+    fn drop(&mut self) {
+        unsafe { sys::EVP_PKEY_CTX_free(self.ctx) };
+    }
+}
+
+// ── SigAlg — EVP_SIGNATURE algorithm descriptor ──────────────────────────────
+
+/// Algorithm descriptor for `EVP_SIGNATURE` (OpenSSL 3.2+).
+///
+/// Mirrors `DigestAlg` / `CipherAlg` / `MacAlg` in naming and lifecycle.
+/// Used with [`MessageSigner`] and [`MessageVerifier`] for algorithms such
+/// as ML-DSA, SLH-DSA, and Ed25519/Ed448 with context strings.
+///
+/// Available at our 3.5 minimum floor — no cfg gate needed.
+pub struct SigAlg {
+    ptr: *mut sys::EVP_SIGNATURE,
+}
+
+// SAFETY: EVP_SIGNATURE is reference-counted.
+unsafe impl Send for SigAlg {}
+unsafe impl Sync for SigAlg {}
+
+impl SigAlg {
+    /// Fetch an `EVP_SIGNATURE` by name from the default library context.
+    ///
+    /// Example names: `c"ML-DSA-44"`, `c"ED25519"`, `c"SLH-DSA-SHA2-128s"`.
+    ///
+    /// # Errors
+    pub fn fetch(name: &std::ffi::CStr, props: Option<&std::ffi::CStr>) -> Result<Self, ErrorStack> {
+        let props_ptr = props.map_or(std::ptr::null(), |p| p.as_ptr());
+        let ptr = unsafe {
+            sys::EVP_SIGNATURE_fetch(std::ptr::null_mut(), name.as_ptr(), props_ptr)
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(SigAlg { ptr })
+    }
+
+    /// Fetch an `EVP_SIGNATURE` by name within a specific library context.
+    ///
+    /// # Errors
+    pub fn fetch_in(
+        ctx: &Arc<crate::lib_ctx::LibCtx>,
+        name: &std::ffi::CStr,
+        props: Option<&std::ffi::CStr>,
+    ) -> Result<Self, ErrorStack> {
+        let props_ptr = props.map_or(std::ptr::null(), |p| p.as_ptr());
+        let ptr = unsafe {
+            sys::EVP_SIGNATURE_fetch(ctx.as_ptr(), name.as_ptr(), props_ptr)
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(SigAlg { ptr })
+    }
+}
+
+impl Clone for SigAlg {
+    fn clone(&self) -> Self {
+        unsafe { sys::EVP_SIGNATURE_up_ref(self.ptr) };
+        SigAlg { ptr: self.ptr }
+    }
+}
+
+impl Drop for SigAlg {
+    fn drop(&mut self) {
+        unsafe { sys::EVP_SIGNATURE_free(self.ptr) };
+    }
+}
+
+// ── MessageSigner — EVP_PKEY_sign_message_* streaming sign ───────────────────
+
+/// Stateful signing context using `EVP_PKEY_sign_message_*` (OpenSSL 3.2+).
+///
+/// Used for algorithms that do not use a separate internal digest (`ML-DSA`,
+/// `SLH-DSA`, `Ed25519` with context strings).  Unlike [`Signer`], the
+/// algorithm is specified as a [`SigAlg`] rather than a digest name.
+///
+/// Call [`update`](Self::update) zero or more times (if the algorithm supports
+/// streaming — check with [`supports_streaming`](Self::supports_streaming)),
+/// then [`finish`](Self::finish) to produce the signature.  For algorithms
+/// that only support one-shot operation, use [`sign_oneshot`](Self::sign_oneshot).
+pub struct MessageSigner {
+    ctx: *mut sys::EVP_PKEY_CTX,
+}
+
+unsafe impl Send for MessageSigner {}
+
+impl MessageSigner {
+    /// Create and initialise a message-sign context.
+    ///
+    /// `alg` is consumed by the init call; pass a clone if you need to reuse it.
+    /// `params` sets algorithm-specific options (e.g. context string for Ed25519).
+    ///
+    /// # Errors
+    pub fn new(
+        key: &Pkey<Private>,
+        alg: &mut SigAlg,
+        params: Option<&crate::params::Params<'_>>,
+    ) -> Result<Self, ErrorStack> {
+        let ptr = unsafe {
+            sys::EVP_PKEY_CTX_new_from_pkey(std::ptr::null_mut(), key.ptr, std::ptr::null())
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let params_ptr = params.map_or(crate::params::null_params(), crate::params::Params::as_ptr);
+        crate::ossl_call!(sys::EVP_PKEY_sign_message_init(ptr, alg.ptr, params_ptr))
+            .map_err(|e| {
+                unsafe { sys::EVP_PKEY_CTX_free(ptr) };
+                e
+            })?;
+        Ok(MessageSigner { ctx: ptr })
+    }
+
+    /// Probe whether this algorithm backend supports incremental `update` calls.
+    ///
+    /// Calls `EVP_PKEY_sign_message_update` with an empty input, bracketed by
+    /// `ERR_set_mark` / `ERR_pop_to_mark` so that a failure does not leave
+    /// entries on the error queue.  Returns `true` if streaming is supported.
+    ///
+    /// If this returns `false`, use [`sign_oneshot`](Self::sign_oneshot) instead.
+    pub fn supports_streaming(&mut self) -> bool {
+        // Probe: feed 0 bytes and see if the algorithm accepts it.
+        // ERR mark/pop ensures the error queue is clean regardless of outcome.
+        unsafe { sys::ERR_set_mark() };
+        let probe: [u8; 0] = [];
+        let rc = unsafe {
+            sys::EVP_PKEY_sign_message_update(self.ctx, probe.as_ptr(), 0)
+        };
+        unsafe { sys::ERR_pop_to_mark() };
+        rc == 1
+    }
+
+    /// Feed `data` into the signing operation.
+    ///
+    /// Returns `Err` if the algorithm does not support streaming — use
+    /// [`sign_oneshot`](Self::sign_oneshot) in that case.
+    ///
+    /// # Errors
+    pub fn update(&mut self, data: &[u8]) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_PKEY_sign_message_update(
+            self.ctx,
+            data.as_ptr(),
+            data.len(),
+        ))
+    }
+
+    /// Query the signature output length.
+    ///
+    /// Calls `EVP_PKEY_sign_message_final` with a null buffer — does not
+    /// consume the signing state.
+    ///
+    /// # Errors
+    pub fn sig_len(&mut self) -> Result<usize, ErrorStack> {
+        let mut siglen: usize = 0;
+        crate::ossl_call!(sys::EVP_PKEY_sign_message_final(
+            self.ctx,
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(siglen),
+        ))?;
+        Ok(siglen)
+    }
+
+    /// Finalise and produce the signature into `sig`.
+    ///
+    /// Consumes `self` because the context is finalised.  Call
+    /// [`sig_len`](Self::sig_len) first to size the buffer.  Returns the
+    /// number of bytes written.
+    ///
+    /// # Errors
+    pub fn finish(self, sig: &mut [u8]) -> Result<usize, ErrorStack> {
+        let mut siglen = sig.len();
+        let rc = unsafe {
+            sys::EVP_PKEY_sign_message_final(
+                self.ctx,
+                sig.as_mut_ptr(),
+                std::ptr::addr_of_mut!(siglen),
+            )
+        };
+        // self is dropped here → EVP_PKEY_CTX_free via Drop.
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(siglen)
+    }
+
+    /// One-shot sign: feed `data` then finalise into `sig`.
+    ///
+    /// Consumes `self`.  Use this for algorithms that do not support
+    /// streaming (`supports_streaming` returns `false`).
+    ///
+    /// # Errors
+    pub fn sign_oneshot(self, data: &[u8], sig: &mut [u8]) -> Result<usize, ErrorStack> {
+        // Feed all data, then finalise.  Both ops share the same ctx.
+        let rc_upd = unsafe {
+            sys::EVP_PKEY_sign_message_update(self.ctx, data.as_ptr(), data.len())
+        };
+        if rc_upd != 1 {
+            // self dropped here → ctx freed.
+            return Err(ErrorStack::drain());
+        }
+        let mut siglen = sig.len();
+        let rc_fin = unsafe {
+            sys::EVP_PKEY_sign_message_final(
+                self.ctx,
+                sig.as_mut_ptr(),
+                std::ptr::addr_of_mut!(siglen),
+            )
+        };
+        // self dropped here → ctx freed.
+        if rc_fin != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(siglen)
+    }
+}
+
+impl Drop for MessageSigner {
+    fn drop(&mut self) {
+        unsafe { sys::EVP_PKEY_CTX_free(self.ctx) };
+    }
+}
+
+// ── MessageVerifier — EVP_PKEY_verify_message_* streaming verify ─────────────
+
+/// Stateful verification context using `EVP_PKEY_verify_message_*` (OpenSSL 3.2+).
+///
+/// Mirror of [`MessageSigner`] for the verification side.
+///
+/// For streaming mode: call [`set_signature`](Self::set_signature), then
+/// [`update`](Self::update) zero or more times, then [`finish`](Self::finish).
+/// For one-shot: call [`verify_oneshot`](Self::verify_oneshot).
+pub struct MessageVerifier {
+    ctx: *mut sys::EVP_PKEY_CTX,
+}
+
+unsafe impl Send for MessageVerifier {}
+
+impl MessageVerifier {
+    /// Create and initialise a message-verify context.
+    ///
+    /// # Errors
+    pub fn new<T: HasPublic>(
+        key: &Pkey<T>,
+        alg: &mut SigAlg,
+        params: Option<&crate::params::Params<'_>>,
+    ) -> Result<Self, ErrorStack> {
+        let ptr = unsafe {
+            sys::EVP_PKEY_CTX_new_from_pkey(std::ptr::null_mut(), key.ptr, std::ptr::null())
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let params_ptr = params.map_or(crate::params::null_params(), crate::params::Params::as_ptr);
+        crate::ossl_call!(sys::EVP_PKEY_verify_message_init(ptr, alg.ptr, params_ptr))
+            .map_err(|e| {
+                unsafe { sys::EVP_PKEY_CTX_free(ptr) };
+                e
+            })?;
+        Ok(MessageVerifier { ctx: ptr })
+    }
+
+    /// Apply parameters after init.
+    ///
+    /// # Errors
+    pub fn set_params(&mut self, params: &crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(self.ctx, params.as_ptr()))
+    }
+
+    /// Supply the signature to verify against (required before streaming `finish`).
+    ///
+    /// Calls `EVP_PKEY_CTX_set_signature`.  Not needed for
+    /// [`verify_oneshot`](Self::verify_oneshot) which sets it internally.
+    ///
+    /// # Errors
+    pub fn set_signature(&mut self, sig: &[u8]) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_PKEY_CTX_set_signature(self.ctx, sig.as_ptr(), sig.len()))
+    }
+
+    /// Probe whether this algorithm supports incremental `update` calls.
+    ///
+    /// Uses the same `ERR_set_mark` / `ERR_pop_to_mark` probe as
+    /// [`MessageSigner::supports_streaming`].
+    pub fn supports_streaming(&mut self) -> bool {
+        unsafe { sys::ERR_set_mark() };
+        let probe: [u8; 0] = [];
+        let rc = unsafe {
+            sys::EVP_PKEY_verify_message_update(self.ctx, probe.as_ptr(), 0)
+        };
+        unsafe { sys::ERR_pop_to_mark() };
+        rc == 1
+    }
+
+    /// Feed `data` into the verification operation.
+    ///
+    /// # Errors
+    pub fn update(&mut self, data: &[u8]) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_PKEY_verify_message_update(
+            self.ctx,
+            data.as_ptr(),
+            data.len(),
+        ))
+    }
+
+    /// Finalise and verify.
+    ///
+    /// The signature must have been set via [`set_signature`](Self::set_signature).
+    /// Consumes `self`.  Returns `Ok(())` if the signature is valid.
+    ///
+    /// # Errors
+    pub fn finish(self) -> Result<(), ErrorStack> {
+        let rc = unsafe { sys::EVP_PKEY_verify_message_final(self.ctx) };
+        // self dropped here → ctx freed.
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+
+    /// One-shot verify `sig` over `data`.
+    ///
+    /// Sets the signature, feeds all data, and finalises.  Consumes `self`.
+    ///
+    /// # Errors
+    pub fn verify_oneshot(self, data: &[u8], sig: &[u8]) -> Result<(), ErrorStack> {
+        let rc_set = unsafe {
+            sys::EVP_PKEY_CTX_set_signature(self.ctx, sig.as_ptr(), sig.len())
+        };
+        if rc_set != 1 {
+            return Err(ErrorStack::drain());
+        }
+        let rc_upd = unsafe {
+            sys::EVP_PKEY_verify_message_update(self.ctx, data.as_ptr(), data.len())
+        };
+        if rc_upd != 1 {
+            return Err(ErrorStack::drain());
+        }
+        let rc_fin = unsafe { sys::EVP_PKEY_verify_message_final(self.ctx) };
+        // self dropped here → ctx freed.
+        if rc_fin != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for MessageVerifier {
+    fn drop(&mut self) {
+        unsafe { sys::EVP_PKEY_CTX_free(self.ctx) };
+    }
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -1134,5 +1653,92 @@ mod tests {
         assert_eq!(key.bits(), 256);
         assert_eq!(key.security_bits(), 128);
         assert!(key.is_a(c"ED25519"));
+    }
+
+    /// RawSigner / RawVerifier round-trip with P-256 ECDSA over a pre-hashed digest.
+    #[test]
+    fn ecdsa_p256_raw_sign_verify() {
+        // Generate P-256 key.
+        let mut kgen = KeygenCtx::new(c"EC").unwrap();
+        let params = crate::params::ParamBuilder::new().unwrap()
+            .push_utf8_string(c"group", c"P-256").unwrap()
+            .build().unwrap();
+        kgen.set_params(&params).unwrap();
+        let priv_key = kgen.generate().unwrap();
+        let pub_key = Pkey::<Public>::from(priv_key.clone());
+
+        // SHA-256 hash of the message (32 bytes — the "pre-hash").
+        let tbs: [u8; 32] = *b"0123456789abcdef0123456789abcdef";
+
+        let mut signer = RawSigner::new(&priv_key, None).unwrap();
+        let sig = signer.sign_alloc(&tbs).unwrap();
+        assert!(!sig.is_empty());
+
+        let mut verifier = RawVerifier::new(&pub_key, None).unwrap();
+        verifier.verify(&tbs, &sig).unwrap();
+    }
+
+    /// RawVerifier rejects a tampered signature.
+    #[test]
+    fn ecdsa_p256_raw_verify_tampered_fails() {
+        let mut kgen = KeygenCtx::new(c"EC").unwrap();
+        let params = crate::params::ParamBuilder::new().unwrap()
+            .push_utf8_string(c"group", c"P-256").unwrap()
+            .build().unwrap();
+        kgen.set_params(&params).unwrap();
+        let priv_key = kgen.generate().unwrap();
+        let pub_key = Pkey::<Public>::from(priv_key.clone());
+
+        let tbs: [u8; 32] = *b"0123456789abcdef0123456789abcdef";
+        let mut signer = RawSigner::new(&priv_key, None).unwrap();
+        let mut sig = signer.sign_alloc(&tbs).unwrap();
+        // Flip a byte in the signature.
+        if let Some(b) = sig.last_mut() { *b ^= 0xff; }
+
+        let mut verifier = RawVerifier::new(&pub_key, None).unwrap();
+        assert!(verifier.verify(&tbs, &sig).is_err());
+    }
+
+    /// SigAlg: fetch, clone, drop — verifies EVP_SIGNATURE lifecycle.
+    ///
+    /// Does not attempt sign_message_final: OpenSSL 3.5's built-in ML-DSA
+    /// provider implements only the one-shot EVP_DigestSign path, not
+    /// OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_FINAL.  Actual ML-DSA signing is
+    /// done via Signer (DigestSign with NULL digest).
+    #[test]
+    fn sig_alg_fetch_clone_drop() {
+        let alg = SigAlg::fetch(c"ML-DSA-44", None).unwrap();
+        let alg2 = alg.clone();
+        drop(alg);
+        drop(alg2); // both up_ref / free paths exercised
+    }
+
+    /// MessageSigner construction and supports_streaming probe for Ed25519.
+    ///
+    /// Ed25519 supports EVP_PKEY_sign_message_init.  The streaming probe
+    /// uses ERR_set_mark / ERR_pop_to_mark so it cannot leave error state.
+    #[test]
+    fn message_signer_construction_and_streaming_probe() {
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let priv_key = kgen.generate().unwrap();
+
+        let mut alg = SigAlg::fetch(c"ED25519", None).unwrap();
+        let mut signer = MessageSigner::new(&priv_key, &mut alg, None).unwrap();
+
+        // Probe must not crash or leave the error queue dirty.
+        let _streaming = signer.supports_streaming();
+        // Error queue must be empty after the probe.
+        assert_eq!(crate::error::ErrorStack::drain().errors().count(), 0);
+    }
+
+    /// MessageVerifier construction for Ed25519.
+    #[test]
+    fn message_verifier_construction() {
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let priv_key = kgen.generate().unwrap();
+        let pub_key = Pkey::<Public>::from(priv_key.clone());
+
+        let mut alg = SigAlg::fetch(c"ED25519", None).unwrap();
+        let _verifier = MessageVerifier::new(&pub_key, &mut alg, None).unwrap();
     }
 }

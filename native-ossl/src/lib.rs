@@ -1,5 +1,6 @@
 // Modules are added as each phase is implemented.
 pub mod bio;
+pub mod fips;
 pub mod cipher;
 pub mod digest;
 pub mod error;

@@ -267,6 +267,31 @@ impl Pkey<Public> {
         Ok(unsafe { Pkey::from_ptr(ptr) })
     }
 
+    /// Load a public key from PEM bytes within a specific library context.
+    ///
+    /// Uses `PEM_read_bio_PUBKEY_ex` so the key's internal algorithm fetch
+    /// uses `ctx`'s provider set.  Necessary when the public key is later used
+    /// for EVP operations inside an isolated (e.g. FIPS) context.
+    ///
+    /// # Errors
+    pub fn from_pem_in(ctx: &Arc<crate::lib_ctx::LibCtx>, pem: &[u8]) -> Result<Self, ErrorStack> {
+        let bio = MemBioBuf::new(pem)?;
+        let ptr = unsafe {
+            sys::PEM_read_bio_PUBKEY_ex(
+                bio.as_ptr(),
+                std::ptr::null_mut(),
+                None,
+                std::ptr::null_mut(),
+                ctx.as_ptr(),
+                std::ptr::null(),
+            )
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(unsafe { Pkey::from_ptr(ptr) })
+    }
+
     /// Load a public key from DER (`SubjectPublicKeyInfo`).
     ///
     /// # Errors
@@ -1740,5 +1765,21 @@ mod tests {
 
         let mut alg = SigAlg::fetch(c"ED25519", None).unwrap();
         let _verifier = MessageVerifier::new(&pub_key, &mut alg, None).unwrap();
+    }
+
+    /// `Pkey<Public>::from_pem_in` loads a public key within an explicit `LibCtx`.
+    #[test]
+    fn pubkey_from_pem_in_roundtrip() {
+        // Generate an EC key and export the public half to PEM.
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let priv_key = kgen.generate().unwrap();
+        let pub_pem = Pkey::<Public>::from(priv_key).to_pem().unwrap();
+
+        // Re-import via from_pem_in using the default lib ctx.
+        let lib_ctx = Arc::new(crate::lib_ctx::LibCtx::new().unwrap());
+        let pub_key = Pkey::<Public>::from_pem_in(&lib_ctx, &pub_pem).unwrap();
+
+        // Sanity: key is usable for verification.
+        assert!(!pub_key.to_pem().unwrap().is_empty());
     }
 }

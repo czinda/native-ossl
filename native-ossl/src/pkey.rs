@@ -129,6 +129,16 @@ impl<T: HasParams> Pkey<T> {
         unsafe { sys::EVP_PKEY_eq(self.ptr, other.ptr) == 1 }
     }
 
+    /// Fill the values for a pre-prepared mutable `Params` query array.
+    ///
+    /// Wraps `EVP_PKEY_get_params`.  The array must already contain the keys
+    /// of interest with null data pointers; OpenSSL writes the values in place.
+    ///
+    /// # Errors
+    pub fn get_params(&self, params: &mut crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_PKEY_get_params(self.ptr, params.as_mut_ptr()))
+    }
+
     /// DER-encode the public key (`SubjectPublicKeyInfo` format).
     ///
     /// Zero-copy: writes directly into a caller-owned `Vec<u8>` — no OpenSSL
@@ -287,6 +297,116 @@ impl From<Pkey<Private>> for Pkey<Public> {
     fn from(k: Pkey<Private>) -> Self {
         unsafe { sys::EVP_PKEY_up_ref(k.ptr) };
         Pkey { ptr: k.ptr, _role: PhantomData }
+    }
+}
+
+// ── Key import from OSSL_PARAM ────────────────────────────────────────────────
+
+// EVP_PKEY_fromdata / EVP_PKEY_todata selection constants.
+const PKEY_PUBLIC_KEY: i32 = 2;
+const PKEY_KEYPAIR: i32 = 3;
+
+/// Shared implementation for `EVP_PKEY_fromdata`.
+fn pkey_fromdata(
+    ctx: Option<&Arc<crate::lib_ctx::LibCtx>>,
+    pkey_type: &std::ffi::CStr,
+    params: &crate::params::Params<'_>,
+    selection: i32,
+) -> Result<*mut sys::EVP_PKEY, ErrorStack> {
+    let libctx = ctx.map_or(std::ptr::null_mut(), |c| c.as_ptr());
+    let pctx = unsafe {
+        sys::EVP_PKEY_CTX_new_from_name(libctx, pkey_type.as_ptr(), std::ptr::null())
+    };
+    if pctx.is_null() {
+        return Err(ErrorStack::drain());
+    }
+    let rc = unsafe { sys::EVP_PKEY_fromdata_init(pctx) };
+    if rc != 1 {
+        unsafe { sys::EVP_PKEY_CTX_free(pctx) };
+        return Err(ErrorStack::drain());
+    }
+    let mut pkey: *mut sys::EVP_PKEY = std::ptr::null_mut();
+    let rc = unsafe {
+        sys::EVP_PKEY_fromdata(
+            pctx,
+            std::ptr::addr_of_mut!(pkey),
+            selection,
+            // OSSL_PARAM array is read-only during fromdata; cast is safe.
+            params.as_ptr().cast_mut(),
+        )
+    };
+    unsafe { sys::EVP_PKEY_CTX_free(pctx) };
+    if rc != 1 || pkey.is_null() {
+        return Err(ErrorStack::drain());
+    }
+    Ok(pkey)
+}
+
+/// Shared implementation for `EVP_PKEY_todata`.
+fn pkey_todata(
+    ptr: *mut sys::EVP_PKEY,
+    selection: i32,
+) -> Result<crate::params::Params<'static>, ErrorStack> {
+    let mut out: *mut sys::OSSL_PARAM = std::ptr::null_mut();
+    let rc = unsafe { sys::EVP_PKEY_todata(ptr, selection, std::ptr::addr_of_mut!(out)) };
+    if rc != 1 || out.is_null() {
+        return Err(ErrorStack::drain());
+    }
+    // SAFETY: `out` is a freshly allocated OSSL_PARAM array from OpenSSL;
+    // Params takes ownership and will free it via OSSL_PARAM_free on drop.
+    Ok(unsafe { crate::params::Params::from_owned_ptr(out) })
+}
+
+impl Pkey<Private> {
+    /// Import a private key pair from an `OSSL_PARAM` array.
+    ///
+    /// Equivalent to `EVP_PKEY_fromdata` with `EVP_PKEY_KEYPAIR` selection.
+    /// Pass `ctx = None` to use the global default library context.
+    ///
+    /// # Errors
+    pub fn from_params(
+        ctx: Option<&Arc<crate::lib_ctx::LibCtx>>,
+        pkey_type: &std::ffi::CStr,
+        params: &crate::params::Params<'_>,
+    ) -> Result<Self, ErrorStack> {
+        pkey_fromdata(ctx, pkey_type, params, PKEY_KEYPAIR)
+            .map(|ptr| unsafe { Pkey::from_ptr(ptr) })
+    }
+
+    /// Export all key parameters (private + public) as an owned `OSSL_PARAM` array.
+    ///
+    /// Uses `EVP_PKEY_KEYPAIR` selection so both private and public material
+    /// are included in the returned array.
+    ///
+    /// # Errors
+    pub fn export(&self) -> Result<crate::params::Params<'static>, ErrorStack> {
+        pkey_todata(self.ptr, PKEY_KEYPAIR)
+    }
+}
+
+impl Pkey<Public> {
+    /// Import a public key from an `OSSL_PARAM` array.
+    ///
+    /// Equivalent to `EVP_PKEY_fromdata` with `EVP_PKEY_PUBLIC_KEY` selection.
+    /// Pass `ctx = None` to use the global default library context.
+    ///
+    /// # Errors
+    pub fn from_params(
+        ctx: Option<&Arc<crate::lib_ctx::LibCtx>>,
+        pkey_type: &std::ffi::CStr,
+        params: &crate::params::Params<'_>,
+    ) -> Result<Self, ErrorStack> {
+        pkey_fromdata(ctx, pkey_type, params, PKEY_PUBLIC_KEY)
+            .map(|ptr| unsafe { Pkey::from_ptr(ptr) })
+    }
+
+    /// Export the public key parameters as an owned `OSSL_PARAM` array.
+    ///
+    /// Uses `EVP_PKEY_PUBLIC_KEY` selection.
+    ///
+    /// # Errors
+    pub fn export(&self) -> Result<crate::params::Params<'static>, ErrorStack> {
+        pkey_todata(self.ptr, PKEY_PUBLIC_KEY)
     }
 }
 

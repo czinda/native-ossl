@@ -18,8 +18,13 @@ impl ParseCallbacks for OsslCallbacks {
             // ossl307 is always true at our 3.0.7 minimum floor.
             println!("cargo::rustc-cfg=ossl307");
             println!("cargo::metadata=OSSL307=1");
+            // 3.1.0 = 0x3010_0000 — EVP_RAND_CTX_up_ref
+            if value >= 0x3010_0000 {
+                println!("cargo::rustc-cfg=ossl310");
+                println!("cargo::metadata=OSSL310=1");
+            }
             // 3.2.0 = 0x3020_0000 — EVP_PKEY_sign_message_*, encapsulate/decapsulate,
-            //                        RAND_get0_public/private
+            //                        RAND_get0_public/private, OSSL_ERR_STATE_*
             if value >= 0x3020_0000 {
                 println!("cargo::rustc-cfg=ossl320");
                 println!("cargo::metadata=OSSL320=1");
@@ -959,7 +964,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=build.rs");
     // Declare all cfg flags emitted by OsslCallbacks so rustc doesn't warn on them.
-    println!("cargo::rustc-check-cfg=cfg(ossl307,ossl320,ossl350,ossl_v400,ossl_slhdsa,ossl_mldsa,ossl_mlkem,param_clear_free)");
+    println!("cargo::rustc-check-cfg=cfg(ossl307,ossl310,ossl320,ossl350,ossl_v400,ossl_slhdsa,ossl_mldsa,ossl_mlkem,param_clear_free)");
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR not set"));
 

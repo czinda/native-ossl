@@ -865,7 +865,10 @@ impl X509Crl {
     #[must_use]
     pub fn issuer_name(&self) -> X509Name<'_> {
         let ptr = unsafe { sys::X509_CRL_get_issuer(self.ptr) };
-        X509Name { ptr, _owner: PhantomData }
+        X509Name {
+            ptr: ptr.cast(),
+            _owner: PhantomData,
+        }
     }
 
     /// `thisUpdate` field as a human-readable string.

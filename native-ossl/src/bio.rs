@@ -196,12 +196,7 @@ impl Bio {
         let mut b1: *mut sys::BIO = std::ptr::null_mut();
         let mut b2: *mut sys::BIO = std::ptr::null_mut();
         let rc = unsafe {
-            sys::BIO_new_bio_pair(
-                std::ptr::addr_of_mut!(b1),
-                0,
-                std::ptr::addr_of_mut!(b2),
-                0,
-            )
+            sys::BIO_new_bio_pair(std::ptr::addr_of_mut!(b1), 0, std::ptr::addr_of_mut!(b2), 0)
         };
         if rc != 1 {
             return Err(crate::error::ErrorStack::drain());

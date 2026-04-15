@@ -10,8 +10,8 @@
 //! misuse (e.g. signing with a public key).  `HasPrivate: HasPublic` means
 //! every `Pkey<Private>` can also be used wherever `Pkey<Public>` is needed.
 
-use crate::error::ErrorStack;
 use crate::bio::{MemBio, MemBioBuf};
+use crate::error::ErrorStack;
 use native_ossl_sys as sys;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -71,7 +71,10 @@ unsafe impl<T> Sync for Pkey<T> {}
 impl<T> Clone for Pkey<T> {
     fn clone(&self) -> Self {
         unsafe { sys::EVP_PKEY_up_ref(self.ptr) };
-        Pkey { ptr: self.ptr, _role: PhantomData }
+        Pkey {
+            ptr: self.ptr,
+            _role: PhantomData,
+        }
     }
 }
 
@@ -89,7 +92,10 @@ impl<T: HasParams> Pkey<T> {
     /// `ptr` must be a valid, non-null `EVP_PKEY*` that the caller is giving up ownership of.
     #[must_use]
     pub unsafe fn from_ptr(ptr: *mut sys::EVP_PKEY) -> Self {
-        Pkey { ptr, _role: PhantomData }
+        Pkey {
+            ptr,
+            _role: PhantomData,
+        }
     }
 
     /// Raw `EVP_PKEY*` pointer valid for the lifetime of `self`.
@@ -97,7 +103,6 @@ impl<T: HasParams> Pkey<T> {
     pub fn as_ptr(&self) -> *mut sys::EVP_PKEY {
         self.ptr
     }
-
 
     /// Size of the key in bits (e.g. 256 for P-256, 2048 for RSA-2048).
     #[must_use]
@@ -208,7 +213,12 @@ impl Pkey<Private> {
     pub fn from_pem(pem: &[u8]) -> Result<Self, ErrorStack> {
         let bio = MemBioBuf::new(pem)?;
         let ptr = unsafe {
-            sys::PEM_read_bio_PrivateKey(bio.as_ptr(), std::ptr::null_mut(), None, std::ptr::null_mut())
+            sys::PEM_read_bio_PrivateKey(
+                bio.as_ptr(),
+                std::ptr::null_mut(),
+                None,
+                std::ptr::null_mut(),
+            )
         };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
@@ -378,7 +388,12 @@ impl Pkey<Public> {
     pub fn from_pem(pem: &[u8]) -> Result<Self, ErrorStack> {
         let bio = MemBioBuf::new(pem)?;
         let ptr = unsafe {
-            sys::PEM_read_bio_PUBKEY(bio.as_ptr(), std::ptr::null_mut(), None, std::ptr::null_mut())
+            sys::PEM_read_bio_PUBKEY(
+                bio.as_ptr(),
+                std::ptr::null_mut(),
+                None,
+                std::ptr::null_mut(),
+            )
         };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
@@ -440,7 +455,10 @@ impl Pkey<Public> {
 impl From<Pkey<Private>> for Pkey<Public> {
     fn from(k: Pkey<Private>) -> Self {
         unsafe { sys::EVP_PKEY_up_ref(k.ptr) };
-        Pkey { ptr: k.ptr, _role: PhantomData }
+        Pkey {
+            ptr: k.ptr,
+            _role: PhantomData,
+        }
     }
 }
 
@@ -458,9 +476,8 @@ fn pkey_fromdata(
     selection: i32,
 ) -> Result<*mut sys::EVP_PKEY, ErrorStack> {
     let libctx = ctx.map_or(std::ptr::null_mut(), |c| c.as_ptr());
-    let pctx = unsafe {
-        sys::EVP_PKEY_CTX_new_from_name(libctx, pkey_type.as_ptr(), std::ptr::null())
-    };
+    let pctx =
+        unsafe { sys::EVP_PKEY_CTX_new_from_name(libctx, pkey_type.as_ptr(), std::ptr::null()) };
     if pctx.is_null() {
         return Err(ErrorStack::drain());
     }
@@ -644,7 +661,9 @@ impl Signer {
         } else {
             std::ptr::null()
         };
-        let params_ptr = init.params.map_or(crate::params::null_params(), crate::params::Params::as_ptr);
+        let params_ptr = init
+            .params
+            .map_or(crate::params::null_params(), crate::params::Params::as_ptr);
         let rc = unsafe {
             sys::EVP_DigestSignInit_ex(
                 ctx.as_ptr(),
@@ -659,14 +678,21 @@ impl Signer {
         if rc != 1 {
             return Err(ErrorStack::drain());
         }
-        Ok(Signer { ctx, _key: key.clone() })
+        Ok(Signer {
+            ctx,
+            _key: key.clone(),
+        })
     }
 
     /// Feed data into the hash.
     ///
     /// # Errors
     pub fn update(&mut self, data: &[u8]) -> Result<(), ErrorStack> {
-        crate::ossl_call!(sys::EVP_DigestSignUpdate(self.ctx.as_ptr(), data.as_ptr().cast(), data.len()))
+        crate::ossl_call!(sys::EVP_DigestSignUpdate(
+            self.ctx.as_ptr(),
+            data.as_ptr().cast(),
+            data.len()
+        ))
     }
 
     /// Finalise and return the signature.
@@ -766,7 +792,9 @@ impl Verifier {
         } else {
             std::ptr::null()
         };
-        let params_ptr = init.params.map_or(crate::params::null_params(), crate::params::Params::as_ptr);
+        let params_ptr = init
+            .params
+            .map_or(crate::params::null_params(), crate::params::Params::as_ptr);
         let rc = unsafe {
             sys::EVP_DigestVerifyInit_ex(
                 ctx.as_ptr(),
@@ -781,14 +809,21 @@ impl Verifier {
         if rc != 1 {
             return Err(ErrorStack::drain());
         }
-        Ok(Verifier { ctx, _key: key.clone() })
+        Ok(Verifier {
+            ctx,
+            _key: key.clone(),
+        })
     }
 
     /// Feed data into the hash.
     ///
     /// # Errors
     pub fn update(&mut self, data: &[u8]) -> Result<(), ErrorStack> {
-        crate::ossl_call!(sys::EVP_DigestVerifyUpdate(self.ctx.as_ptr(), data.as_ptr().cast(), data.len()))
+        crate::ossl_call!(sys::EVP_DigestVerifyUpdate(
+            self.ctx.as_ptr(),
+            data.as_ptr().cast(),
+            data.len()
+        ))
     }
 
     /// Verify `signature` against all data fed via `update`.
@@ -802,11 +837,7 @@ impl Verifier {
     /// # Errors
     pub fn verify(&mut self, signature: &[u8]) -> Result<bool, ErrorStack> {
         let rc = unsafe {
-            sys::EVP_DigestVerifyFinal(
-                self.ctx.as_ptr(),
-                signature.as_ptr(),
-                signature.len(),
-            )
+            sys::EVP_DigestVerifyFinal(self.ctx.as_ptr(), signature.as_ptr(), signature.len())
         };
         match rc {
             1 => Ok(true),
@@ -935,7 +966,10 @@ impl PkeyEncryptCtx {
     /// ```
     ///
     /// # Errors
-    pub fn new(key: &Pkey<Public>, params: Option<&crate::params::Params<'_>>) -> Result<Self, ErrorStack> {
+    pub fn new(
+        key: &Pkey<Public>,
+        params: Option<&crate::params::Params<'_>>,
+    ) -> Result<Self, ErrorStack> {
         let ptr = unsafe {
             sys::EVP_PKEY_CTX_new_from_pkey(std::ptr::null_mut(), key.ptr, std::ptr::null())
         };
@@ -948,8 +982,10 @@ impl PkeyEncryptCtx {
         })?;
         let ctx = PkeyEncryptCtx { ptr };
         if let Some(p) = params {
-            crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(ctx.ptr, p.as_ptr()))
-                .map_err(|e| { unsafe { sys::EVP_PKEY_CTX_free(ptr) }; e })?;
+            crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(ctx.ptr, p.as_ptr())).map_err(|e| {
+                unsafe { sys::EVP_PKEY_CTX_free(ptr) };
+                e
+            })?;
         }
         Ok(ctx)
     }
@@ -966,7 +1002,11 @@ impl PkeyEncryptCtx {
     /// Returns the number of bytes written.
     ///
     /// # Errors
-    pub fn encrypt(&mut self, plaintext: &[u8], ciphertext: &mut [u8]) -> Result<usize, ErrorStack> {
+    pub fn encrypt(
+        &mut self,
+        plaintext: &[u8],
+        ciphertext: &mut [u8],
+    ) -> Result<usize, ErrorStack> {
         let mut outlen = ciphertext.len();
         crate::ossl_call!(sys::EVP_PKEY_encrypt(
             self.ptr,
@@ -1011,7 +1051,10 @@ impl PkeyDecryptCtx {
     /// `params` is applied immediately after init if `Some`.
     ///
     /// # Errors
-    pub fn new(key: &Pkey<Private>, params: Option<&crate::params::Params<'_>>) -> Result<Self, ErrorStack> {
+    pub fn new(
+        key: &Pkey<Private>,
+        params: Option<&crate::params::Params<'_>>,
+    ) -> Result<Self, ErrorStack> {
         let ptr = unsafe {
             sys::EVP_PKEY_CTX_new_from_pkey(std::ptr::null_mut(), key.ptr, std::ptr::null())
         };
@@ -1024,8 +1067,10 @@ impl PkeyDecryptCtx {
         })?;
         let ctx = PkeyDecryptCtx { ptr };
         if let Some(p) = params {
-            crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(ctx.ptr, p.as_ptr()))
-                .map_err(|e| { unsafe { sys::EVP_PKEY_CTX_free(ptr) }; e })?;
+            crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(ctx.ptr, p.as_ptr())).map_err(|e| {
+                unsafe { sys::EVP_PKEY_CTX_free(ptr) };
+                e
+            })?;
         }
         Ok(ctx)
     }
@@ -1042,7 +1087,11 @@ impl PkeyDecryptCtx {
     /// Returns the number of bytes written.
     ///
     /// # Errors
-    pub fn decrypt(&mut self, ciphertext: &[u8], plaintext: &mut [u8]) -> Result<usize, ErrorStack> {
+    pub fn decrypt(
+        &mut self,
+        ciphertext: &[u8],
+        plaintext: &mut [u8],
+    ) -> Result<usize, ErrorStack> {
         let mut outlen = plaintext.len();
         crate::ossl_call!(sys::EVP_PKEY_decrypt(
             self.ptr,
@@ -1127,7 +1176,10 @@ impl EncapCtx {
         ))?;
         wrapped_key.truncate(wkeylen);
         shared_secret.truncate(sslen);
-        Ok(EncapResult { wrapped_key, shared_secret })
+        Ok(EncapResult {
+            wrapped_key,
+            shared_secret,
+        })
     }
 }
 
@@ -1233,9 +1285,7 @@ impl RawSigner {
         libctx: Option<&Arc<crate::lib_ctx::LibCtx>>,
     ) -> Result<Self, ErrorStack> {
         let lctx = libctx.map_or(std::ptr::null_mut(), |c| c.as_ptr());
-        let ptr = unsafe {
-            sys::EVP_PKEY_CTX_new_from_pkey(lctx, key.ptr, std::ptr::null())
-        };
+        let ptr = unsafe { sys::EVP_PKEY_CTX_new_from_pkey(lctx, key.ptr, std::ptr::null()) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
@@ -1329,9 +1379,7 @@ impl RawVerifier {
         libctx: Option<&Arc<crate::lib_ctx::LibCtx>>,
     ) -> Result<Self, ErrorStack> {
         let lctx = libctx.map_or(std::ptr::null_mut(), |c| c.as_ptr());
-        let ptr = unsafe {
-            sys::EVP_PKEY_CTX_new_from_pkey(lctx, key.ptr, std::ptr::null())
-        };
+        let ptr = unsafe { sys::EVP_PKEY_CTX_new_from_pkey(lctx, key.ptr, std::ptr::null()) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
@@ -1396,11 +1444,13 @@ impl SigAlg {
     /// Example names: `c"ML-DSA-44"`, `c"ED25519"`, `c"SLH-DSA-SHA2-128s"`.
     ///
     /// # Errors
-    pub fn fetch(name: &std::ffi::CStr, props: Option<&std::ffi::CStr>) -> Result<Self, ErrorStack> {
+    pub fn fetch(
+        name: &std::ffi::CStr,
+        props: Option<&std::ffi::CStr>,
+    ) -> Result<Self, ErrorStack> {
         let props_ptr = props.map_or(std::ptr::null(), |p| p.as_ptr());
-        let ptr = unsafe {
-            sys::EVP_SIGNATURE_fetch(std::ptr::null_mut(), name.as_ptr(), props_ptr)
-        };
+        let ptr =
+            unsafe { sys::EVP_SIGNATURE_fetch(std::ptr::null_mut(), name.as_ptr(), props_ptr) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
@@ -1416,9 +1466,7 @@ impl SigAlg {
         props: Option<&std::ffi::CStr>,
     ) -> Result<Self, ErrorStack> {
         let props_ptr = props.map_or(std::ptr::null(), |p| p.as_ptr());
-        let ptr = unsafe {
-            sys::EVP_SIGNATURE_fetch(ctx.as_ptr(), name.as_ptr(), props_ptr)
-        };
+        let ptr = unsafe { sys::EVP_SIGNATURE_fetch(ctx.as_ptr(), name.as_ptr(), props_ptr) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
@@ -1481,11 +1529,12 @@ impl MessageSigner {
             return Err(ErrorStack::drain());
         }
         let params_ptr = params.map_or(crate::params::null_params(), crate::params::Params::as_ptr);
-        crate::ossl_call!(sys::EVP_PKEY_sign_message_init(ptr, alg.ptr, params_ptr))
-            .map_err(|e| {
+        crate::ossl_call!(sys::EVP_PKEY_sign_message_init(ptr, alg.ptr, params_ptr)).map_err(
+            |e| {
                 unsafe { sys::EVP_PKEY_CTX_free(ptr) };
                 e
-            })?;
+            },
+        )?;
         Ok(MessageSigner { ctx: ptr })
     }
 
@@ -1501,9 +1550,7 @@ impl MessageSigner {
         // ERR mark/pop ensures the error queue is clean regardless of outcome.
         unsafe { sys::ERR_set_mark() };
         let probe: [u8; 0] = [];
-        let rc = unsafe {
-            sys::EVP_PKEY_sign_message_update(self.ctx, probe.as_ptr(), 0)
-        };
+        let rc = unsafe { sys::EVP_PKEY_sign_message_update(self.ctx, probe.as_ptr(), 0) };
         unsafe { sys::ERR_pop_to_mark() };
         rc == 1
     }
@@ -1569,9 +1616,8 @@ impl MessageSigner {
     /// # Errors
     pub fn sign_oneshot(self, data: &[u8], sig: &mut [u8]) -> Result<usize, ErrorStack> {
         // Feed all data, then finalise.  Both ops share the same ctx.
-        let rc_upd = unsafe {
-            sys::EVP_PKEY_sign_message_update(self.ctx, data.as_ptr(), data.len())
-        };
+        let rc_upd =
+            unsafe { sys::EVP_PKEY_sign_message_update(self.ctx, data.as_ptr(), data.len()) };
         if rc_upd != 1 {
             // self dropped here → ctx freed.
             return Err(ErrorStack::drain());
@@ -1633,11 +1679,12 @@ impl MessageVerifier {
             return Err(ErrorStack::drain());
         }
         let params_ptr = params.map_or(crate::params::null_params(), crate::params::Params::as_ptr);
-        crate::ossl_call!(sys::EVP_PKEY_verify_message_init(ptr, alg.ptr, params_ptr))
-            .map_err(|e| {
+        crate::ossl_call!(sys::EVP_PKEY_verify_message_init(ptr, alg.ptr, params_ptr)).map_err(
+            |e| {
                 unsafe { sys::EVP_PKEY_CTX_free(ptr) };
                 e
-            })?;
+            },
+        )?;
         Ok(MessageVerifier { ctx: ptr })
     }
 
@@ -1655,7 +1702,11 @@ impl MessageVerifier {
     ///
     /// # Errors
     pub fn set_signature(&mut self, sig: &[u8]) -> Result<(), ErrorStack> {
-        crate::ossl_call!(sys::EVP_PKEY_CTX_set_signature(self.ctx, sig.as_ptr(), sig.len()))
+        crate::ossl_call!(sys::EVP_PKEY_CTX_set_signature(
+            self.ctx,
+            sig.as_ptr(),
+            sig.len()
+        ))
     }
 
     /// Probe whether this algorithm supports incremental `update` calls.
@@ -1665,9 +1716,7 @@ impl MessageVerifier {
     pub fn supports_streaming(&mut self) -> bool {
         unsafe { sys::ERR_set_mark() };
         let probe: [u8; 0] = [];
-        let rc = unsafe {
-            sys::EVP_PKEY_verify_message_update(self.ctx, probe.as_ptr(), 0)
-        };
+        let rc = unsafe { sys::EVP_PKEY_verify_message_update(self.ctx, probe.as_ptr(), 0) };
         unsafe { sys::ERR_pop_to_mark() };
         rc == 1
     }
@@ -1704,15 +1753,12 @@ impl MessageVerifier {
     ///
     /// # Errors
     pub fn verify_oneshot(self, data: &[u8], sig: &[u8]) -> Result<(), ErrorStack> {
-        let rc_set = unsafe {
-            sys::EVP_PKEY_CTX_set_signature(self.ctx, sig.as_ptr(), sig.len())
-        };
+        let rc_set = unsafe { sys::EVP_PKEY_CTX_set_signature(self.ctx, sig.as_ptr(), sig.len()) };
         if rc_set != 1 {
             return Err(ErrorStack::drain());
         }
-        let rc_upd = unsafe {
-            sys::EVP_PKEY_verify_message_update(self.ctx, data.as_ptr(), data.len())
-        };
+        let rc_upd =
+            unsafe { sys::EVP_PKEY_verify_message_update(self.ctx, data.as_ptr(), data.len()) };
         if rc_upd != 1 {
             return Err(ErrorStack::drain());
         }
@@ -1823,9 +1869,12 @@ mod tests {
     fn ecdsa_p256_raw_sign_verify() {
         // Generate P-256 key.
         let mut kgen = KeygenCtx::new(c"EC").unwrap();
-        let params = crate::params::ParamBuilder::new().unwrap()
-            .push_utf8_string(c"group", c"P-256").unwrap()
-            .build().unwrap();
+        let params = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_utf8_string(c"group", c"P-256")
+            .unwrap()
+            .build()
+            .unwrap();
         kgen.set_params(&params).unwrap();
         let priv_key = kgen.generate().unwrap();
         let pub_key = Pkey::<Public>::from(priv_key.clone());
@@ -1845,9 +1894,12 @@ mod tests {
     #[test]
     fn ecdsa_p256_raw_verify_tampered_fails() {
         let mut kgen = KeygenCtx::new(c"EC").unwrap();
-        let params = crate::params::ParamBuilder::new().unwrap()
-            .push_utf8_string(c"group", c"P-256").unwrap()
-            .build().unwrap();
+        let params = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_utf8_string(c"group", c"P-256")
+            .unwrap()
+            .build()
+            .unwrap();
         kgen.set_params(&params).unwrap();
         let priv_key = kgen.generate().unwrap();
         let pub_key = Pkey::<Public>::from(priv_key.clone());
@@ -1856,7 +1908,9 @@ mod tests {
         let mut signer = RawSigner::new(&priv_key, None).unwrap();
         let mut sig = signer.sign_alloc(&tbs).unwrap();
         // Flip a byte in the signature.
-        if let Some(b) = sig.last_mut() { *b ^= 0xff; }
+        if let Some(b) = sig.last_mut() {
+            *b ^= 0xff;
+        }
 
         let mut verifier = RawVerifier::new(&pub_key, None).unwrap();
         assert!(verifier.verify(&tbs, &sig).is_err());

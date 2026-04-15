@@ -12,13 +12,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("AES-256-GCM key length: {} bytes", alg.key_len());
     println!("AES-256-GCM IV length:  {} bytes", alg.iv_len());
 
-    let mut key   = [0u8; 32];
+    let mut key = [0u8; 32];
     let mut nonce = [0u8; 12];
     Rand::fill(&mut key)?;
     Rand::fill(&mut nonce)?;
 
     let plaintext = b"secret message - keep it safe";
-    let aad       = b"additional authenticated data";
+    let aad = b"additional authenticated data";
 
     // Encrypt.
     let mut enc = AeadEncryptCtx::new(&alg, &key, &nonce, None)?;
@@ -29,7 +29,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut tag = [0u8; 16];
     enc.tag(&mut tag)?;
 
-    println!("Ciphertext ({} bytes): {}", ciphertext.len(), hex::encode(&ciphertext));
+    println!(
+        "Ciphertext ({} bytes): {}",
+        ciphertext.len(),
+        hex::encode(&ciphertext)
+    );
     println!("GCM tag:               {}", hex::encode(tag));
 
     // Decrypt and authenticate.

@@ -27,9 +27,7 @@ impl CipherAlg {
     /// Returns `Err` if the algorithm is not available.
     pub fn fetch(name: &CStr, props: Option<&CStr>) -> Result<Self, ErrorStack> {
         let props_ptr = props.map_or(std::ptr::null(), CStr::as_ptr);
-        let ptr = unsafe {
-            sys::EVP_CIPHER_fetch(std::ptr::null_mut(), name.as_ptr(), props_ptr)
-        };
+        let ptr = unsafe { sys::EVP_CIPHER_fetch(std::ptr::null_mut(), name.as_ptr(), props_ptr) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
@@ -45,9 +43,7 @@ impl CipherAlg {
         props: Option<&CStr>,
     ) -> Result<Self, ErrorStack> {
         let props_ptr = props.map_or(std::ptr::null(), CStr::as_ptr);
-        let ptr = unsafe {
-            sys::EVP_CIPHER_fetch(ctx.as_ptr(), name.as_ptr(), props_ptr)
-        };
+        let ptr = unsafe { sys::EVP_CIPHER_fetch(ctx.as_ptr(), name.as_ptr(), props_ptr) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
@@ -167,10 +163,8 @@ impl<Dir: sealed::Direction> CipherCtx<Dir> {
     where
         Dir: IsEncrypt,
     {
-        let block_size = usize::try_from(unsafe {
-            sys::EVP_CIPHER_CTX_get_block_size(self.ptr)
-        })
-        .unwrap_or(0);
+        let block_size =
+            usize::try_from(unsafe { sys::EVP_CIPHER_CTX_get_block_size(self.ptr) }).unwrap_or(0);
         let max = input.len() + block_size;
         let mut out = vec![0u8; max];
         let n = self.update(input, &mut out)?;

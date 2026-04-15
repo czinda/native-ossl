@@ -41,9 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ── Configure RSA key generation via params ───────────────────────────────
 
-    let rsa_params = ParamBuilder::new()?
-        .push_uint(c"bits", 2048)?
-        .build()?;
+    let rsa_params = ParamBuilder::new()?.push_uint(c"bits", 2048)?.build()?;
     let mut kgen = KeygenCtx::new(c"RSA")?;
     kgen.set_params(&rsa_params)?;
     let key = kgen.generate()?;

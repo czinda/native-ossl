@@ -69,12 +69,19 @@ impl Pkcs12 {
     pub fn parse(
         &self,
         password: &str,
-    ) -> Result<(crate::pkey::Pkey<crate::pkey::Private>, crate::x509::X509, Vec<crate::x509::X509>), ErrorStack> {
+    ) -> Result<
+        (
+            crate::pkey::Pkey<crate::pkey::Private>,
+            crate::x509::X509,
+            Vec<crate::x509::X509>,
+        ),
+        ErrorStack,
+    > {
         let pass = CString::new(password).map_err(|_| ErrorStack::drain())?;
 
         let mut pkey_ptr: *mut sys::EVP_PKEY = std::ptr::null_mut();
-        let mut cert_ptr: *mut sys::X509    = std::ptr::null_mut();
-        let mut ca_ptr:   *mut sys::stack_st_X509 = std::ptr::null_mut();
+        let mut cert_ptr: *mut sys::X509 = std::ptr::null_mut();
+        let mut ca_ptr: *mut sys::stack_st_X509 = std::ptr::null_mut();
 
         let rc = unsafe {
             sys::PKCS12_parse(
@@ -101,9 +108,9 @@ impl Pkcs12 {
             return Err(ErrorStack::drain());
         }
 
-        let key  = unsafe { crate::pkey::Pkey::from_ptr(pkey_ptr) };
+        let key = unsafe { crate::pkey::Pkey::from_ptr(pkey_ptr) };
         let cert = unsafe { crate::x509::X509::from_ptr(cert_ptr) };
-        let ca   = drain_x509_stack(ca_ptr);
+        let ca = drain_x509_stack(ca_ptr);
         Ok((key, cert, ca))
     }
 
@@ -141,11 +148,11 @@ impl Pkcs12 {
                 key.as_ptr(),
                 cert.as_ptr(),
                 ca_stack,
-                0,  // nid_key  → default
-                0,  // nid_cert → default
-                0,  // iter     → default (2048)
-                0,  // mac_iter → default (1)
-                0,  // keytype  → default
+                0,                    // nid_key  → default
+                0,                    // nid_cert → default
+                0,                    // iter     → default (2048)
+                0,                    // mac_iter → default (1)
+                0,                    // keytype  → default
                 std::ptr::null_mut(), // libctx  → global
                 std::ptr::null(),     // propq   → none
             )
@@ -176,15 +183,11 @@ fn drain_x509_stack(stack: *mut sys::stack_st_X509) -> Vec<crate::x509::X509> {
     if stack.is_null() {
         return Vec::new();
     }
-    let n = unsafe {
-        sys::OPENSSL_sk_num(stack.cast::<sys::OPENSSL_STACK>())
-    };
+    let n = unsafe { sys::OPENSSL_sk_num(stack.cast::<sys::OPENSSL_STACK>()) };
     let n = usize::try_from(n).unwrap_or(0);
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
-        let raw = unsafe {
-            sys::OPENSSL_sk_value(stack.cast::<sys::OPENSSL_STACK>(), i as i32)
-        };
+        let raw = unsafe { sys::OPENSSL_sk_value(stack.cast::<sys::OPENSSL_STACK>(), i as i32) };
         if !raw.is_null() {
             // Transfer ownership — no up_ref; each element is owned by the stack.
             out.push(unsafe { crate::x509::X509::from_ptr(raw.cast::<sys::X509>()) });
@@ -200,13 +203,9 @@ fn free_x509_stack(stack: *mut sys::stack_st_X509) {
     if stack.is_null() {
         return;
     }
-    let n = unsafe {
-        sys::OPENSSL_sk_num(stack.cast::<sys::OPENSSL_STACK>())
-    };
+    let n = unsafe { sys::OPENSSL_sk_num(stack.cast::<sys::OPENSSL_STACK>()) };
     for i in 0..n {
-        let raw = unsafe {
-            sys::OPENSSL_sk_value(stack.cast::<sys::OPENSSL_STACK>(), i)
-        };
+        let raw = unsafe { sys::OPENSSL_sk_value(stack.cast::<sys::OPENSSL_STACK>(), i) };
         if !raw.is_null() {
             unsafe { sys::X509_free(raw.cast::<sys::X509>()) };
         }
@@ -229,9 +228,7 @@ fn build_x509_stack(certs: &[crate::x509::X509]) -> Result<*mut sys::stack_st_X5
     for cert in certs {
         // up_ref so the stack holds an independent reference.
         unsafe { sys::X509_up_ref(cert.as_ptr()) };
-        let rc = unsafe {
-            sys::OPENSSL_sk_push(raw, cert.as_ptr().cast::<std::ffi::c_void>())
-        };
+        let rc = unsafe { sys::OPENSSL_sk_push(raw, cert.as_ptr().cast::<std::ffi::c_void>()) };
         if rc == 0 {
             // Push failed: free the up-ref we just took and the stack.
             unsafe { sys::X509_free(cert.as_ptr()) };
@@ -266,15 +263,24 @@ mod tests {
         let mut name = X509NameOwned::new().unwrap();
         name.add_entry_by_txt(c"CN", b"PKCS12 Test").unwrap();
 
-        let cert = X509Builder::new().unwrap()
-            .set_version(2).unwrap()
-            .set_serial_number(1).unwrap()
-            .set_not_before_offset(0).unwrap()
-            .set_not_after_offset(365 * 86400).unwrap()
-            .set_subject_name(&name).unwrap()
-            .set_issuer_name(&name).unwrap()
-            .set_public_key(&pub_key).unwrap()
-            .sign(&priv_key, None).unwrap()
+        let cert = X509Builder::new()
+            .unwrap()
+            .set_version(2)
+            .unwrap()
+            .set_serial_number(1)
+            .unwrap()
+            .set_not_before_offset(0)
+            .unwrap()
+            .set_not_after_offset(365 * 86400)
+            .unwrap()
+            .set_subject_name(&name)
+            .unwrap()
+            .set_issuer_name(&name)
+            .unwrap()
+            .set_public_key(&pub_key)
+            .unwrap()
+            .sign(&priv_key, None)
+            .unwrap()
             .build();
 
         (cert, priv_key)

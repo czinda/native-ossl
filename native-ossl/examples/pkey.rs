@@ -69,7 +69,7 @@ fn ecdh_derive() -> Result<(), Box<dyn std::error::Error>> {
     let bob_priv = kgen.generate()?;
 
     let alice_pub = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(alice_priv.clone());
-    let bob_pub   = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(bob_priv.clone());
+    let bob_pub = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(bob_priv.clone());
 
     // Alice derives with her private key and Bob's public key.
     let mut alice_ctx = DeriveCtx::new(&alice_priv)?;
@@ -85,7 +85,11 @@ fn ecdh_derive() -> Result<(), Box<dyn std::error::Error>> {
     bob_ctx.derive(&mut bob_shared)?;
 
     assert_eq!(alice_shared, bob_shared, "ECDH shared secrets must match");
-    println!("ECDH P-256 shared secret ({} bytes): {}", alice_shared.len(), hex::encode(&alice_shared));
+    println!(
+        "ECDH P-256 shared secret ({} bytes): {}",
+        alice_shared.len(),
+        hex::encode(&alice_shared)
+    );
 
     Ok(())
 }
@@ -100,7 +104,7 @@ fn rsa_oaep() -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
     kgen.set_params(&params)?;
     let priv_key = kgen.generate()?;
-    let pub_key  = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(priv_key.clone());
+    let pub_key = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(priv_key.clone());
 
     println!("RSA key size: {} bits", priv_key.bits());
 

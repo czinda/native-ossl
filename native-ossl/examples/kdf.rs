@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ── HKDF (RFC 5869) ───────────────────────────────────────────────────────
 
-    let ikm  = b"input key material";
+    let ikm = b"input key material";
     let salt = b"random salt value";
     let info = b"context / application info";
 
@@ -34,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ── PBKDF2-HMAC-SHA-256 (RFC 8018) ───────────────────────────────────────
 
-    let password   = b"correct horse battery staple";
+    let password = b"correct horse battery staple";
     let pbkdf2_salt = b"nacl";
 
     let mut dk = [0u8; 32];

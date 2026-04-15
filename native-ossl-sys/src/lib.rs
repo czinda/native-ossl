@@ -5,7 +5,7 @@
     dead_code,
     clippy::pedantic,
     clippy::restriction,
-    clippy::all,
+    clippy::all
 )]
 
 include!(concat!(env!("OUT_DIR"), "/ossl_bindings.rs"));
@@ -24,7 +24,7 @@ pub mod fips_internal {
         non_camel_case_types,
         non_snake_case,
         dead_code,
-        clippy::all,
+        clippy::all
     )]
     include!(concat!(env!("OUT_DIR"), "/fips_bindings.rs"));
     include!(concat!(env!("OUT_DIR"), "/keydata_offset.rs"));
@@ -39,17 +39,50 @@ mod tests {
     fn opaque_type_sizes_are_nonzero() {
         // Opaque structs are represented as zero-sized types in bindgen output,
         // but the pointer sizes must be word-sized on this platform.
-        assert_eq!(std::mem::size_of::<*mut EVP_MD>(), std::mem::size_of::<usize>());
-        assert_eq!(std::mem::size_of::<*mut EVP_MD_CTX>(), std::mem::size_of::<usize>());
-        assert_eq!(std::mem::size_of::<*mut EVP_CIPHER>(), std::mem::size_of::<usize>());
-        assert_eq!(std::mem::size_of::<*mut EVP_CIPHER_CTX>(), std::mem::size_of::<usize>());
-        assert_eq!(std::mem::size_of::<*mut EVP_MAC>(), std::mem::size_of::<usize>());
-        assert_eq!(std::mem::size_of::<*mut EVP_MAC_CTX>(), std::mem::size_of::<usize>());
-        assert_eq!(std::mem::size_of::<*mut EVP_PKEY>(), std::mem::size_of::<usize>());
-        assert_eq!(std::mem::size_of::<*mut EVP_PKEY_CTX>(), std::mem::size_of::<usize>());
-        assert_eq!(std::mem::size_of::<*mut X509>(), std::mem::size_of::<usize>());
-        assert_eq!(std::mem::size_of::<*mut SSL_CTX>(), std::mem::size_of::<usize>());
-        assert_eq!(std::mem::size_of::<*mut SSL>(), std::mem::size_of::<usize>());
+        assert_eq!(
+            std::mem::size_of::<*mut EVP_MD>(),
+            std::mem::size_of::<usize>()
+        );
+        assert_eq!(
+            std::mem::size_of::<*mut EVP_MD_CTX>(),
+            std::mem::size_of::<usize>()
+        );
+        assert_eq!(
+            std::mem::size_of::<*mut EVP_CIPHER>(),
+            std::mem::size_of::<usize>()
+        );
+        assert_eq!(
+            std::mem::size_of::<*mut EVP_CIPHER_CTX>(),
+            std::mem::size_of::<usize>()
+        );
+        assert_eq!(
+            std::mem::size_of::<*mut EVP_MAC>(),
+            std::mem::size_of::<usize>()
+        );
+        assert_eq!(
+            std::mem::size_of::<*mut EVP_MAC_CTX>(),
+            std::mem::size_of::<usize>()
+        );
+        assert_eq!(
+            std::mem::size_of::<*mut EVP_PKEY>(),
+            std::mem::size_of::<usize>()
+        );
+        assert_eq!(
+            std::mem::size_of::<*mut EVP_PKEY_CTX>(),
+            std::mem::size_of::<usize>()
+        );
+        assert_eq!(
+            std::mem::size_of::<*mut X509>(),
+            std::mem::size_of::<usize>()
+        );
+        assert_eq!(
+            std::mem::size_of::<*mut SSL_CTX>(),
+            std::mem::size_of::<usize>()
+        );
+        assert_eq!(
+            std::mem::size_of::<*mut SSL>(),
+            std::mem::size_of::<usize>()
+        );
     }
 
     /// Confirm that OPENSSL_VERSION_NUMBER is >= 3.5.0 (enforced by build.rs too,

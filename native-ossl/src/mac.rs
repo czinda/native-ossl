@@ -27,9 +27,7 @@ impl MacAlg {
     /// Returns `Err` if the algorithm is not available.
     pub fn fetch(name: &CStr, props: Option<&CStr>) -> Result<Self, ErrorStack> {
         let props_ptr = props.map_or(std::ptr::null(), CStr::as_ptr);
-        let ptr = unsafe {
-            sys::EVP_MAC_fetch(std::ptr::null_mut(), name.as_ptr(), props_ptr)
-        };
+        let ptr = unsafe { sys::EVP_MAC_fetch(std::ptr::null_mut(), name.as_ptr(), props_ptr) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
@@ -45,9 +43,7 @@ impl MacAlg {
         props: Option<&CStr>,
     ) -> Result<Self, ErrorStack> {
         let props_ptr = props.map_or(std::ptr::null(), CStr::as_ptr);
-        let ptr = unsafe {
-            sys::EVP_MAC_fetch(ctx.as_ptr(), name.as_ptr(), props_ptr)
-        };
+        let ptr = unsafe { sys::EVP_MAC_fetch(ctx.as_ptr(), name.as_ptr(), props_ptr) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
@@ -209,10 +205,7 @@ impl HmacCtx {
     /// The digest name is passed to `EVP_MAC_init` as an `OSSL_PARAM`.
     ///
     /// # Errors
-    pub fn new(
-        digest: &crate::digest::DigestAlg,
-        key: &[u8],
-    ) -> Result<Self, ErrorStack> {
+    pub fn new(digest: &crate::digest::DigestAlg, key: &[u8]) -> Result<Self, ErrorStack> {
         // HMAC algorithm name — must pass the digest name as a parameter.
         let alg = MacAlg::fetch(c"HMAC", None)?;
         let mut ctx = MacCtx::new(&alg)?;
@@ -221,9 +214,7 @@ impl HmacCtx {
         // We use push_utf8_string (copies) since the digest NID→name is dynamic.
         let nid = digest.nid();
         let name_cstr: std::ffi::CString = {
-            let name_ptr = unsafe {
-                native_ossl_sys::OBJ_nid2sn(nid)
-            };
+            let name_ptr = unsafe { native_ossl_sys::OBJ_nid2sn(nid) };
             if name_ptr.is_null() {
                 return Err(crate::error::ErrorStack::drain());
             }
@@ -293,10 +284,7 @@ impl CmacCtx {
     /// Create a CMAC context.
     ///
     /// # Errors
-    pub fn new(
-        cipher: &crate::cipher::CipherAlg,
-        key: &[u8],
-    ) -> Result<Self, ErrorStack> {
+    pub fn new(cipher: &crate::cipher::CipherAlg, key: &[u8]) -> Result<Self, ErrorStack> {
         let alg = MacAlg::fetch(c"CMAC", None)?;
         let mut ctx = MacCtx::new(&alg)?;
 
@@ -411,9 +399,12 @@ mod tests {
         let nid = digest.nid();
         let name_ptr = unsafe { native_ossl_sys::OBJ_nid2sn(nid) };
         let name = unsafe { std::ffi::CStr::from_ptr(name_ptr) };
-        let params = crate::params::ParamBuilder::new().unwrap()
-            .push_utf8_string(c"digest", name).unwrap()
-            .build().unwrap();
+        let params = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_utf8_string(c"digest", name)
+            .unwrap()
+            .build()
+            .unwrap();
 
         let mut ctx = MacCtx::new(&alg).unwrap();
         ctx.init(&[0u8; 32], Some(&params)).unwrap();

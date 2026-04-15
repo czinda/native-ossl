@@ -60,7 +60,12 @@ impl X509 {
     pub fn from_pem(pem: &[u8]) -> Result<Self, ErrorStack> {
         let bio = MemBioBuf::new(pem)?;
         let ptr = unsafe {
-            sys::PEM_read_bio_X509(bio.as_ptr(), std::ptr::null_mut(), None, std::ptr::null_mut())
+            sys::PEM_read_bio_X509(
+                bio.as_ptr(),
+                std::ptr::null_mut(),
+                None,
+                std::ptr::null_mut(),
+            )
         };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
@@ -92,13 +97,8 @@ impl X509 {
     pub fn from_der(der: &[u8]) -> Result<Self, ErrorStack> {
         let mut der_ptr = der.as_ptr();
         let len = i64::try_from(der.len()).map_err(|_| ErrorStack::drain())?;
-        let ptr = unsafe {
-            sys::d2i_X509(
-                std::ptr::null_mut(),
-                std::ptr::addr_of_mut!(der_ptr),
-                len,
-            )
-        };
+        let ptr =
+            unsafe { sys::d2i_X509(std::ptr::null_mut(), std::ptr::addr_of_mut!(der_ptr), len) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
@@ -142,14 +142,20 @@ impl X509 {
         // OpenSSL 4.x made this return `*const`; cast is safe — we never
         // mutate through the borrowed pointer.
         let ptr = unsafe { sys::X509_get_subject_name(self.ptr) } as *mut _;
-        X509Name { ptr, _owner: PhantomData }
+        X509Name {
+            ptr,
+            _owner: PhantomData,
+        }
     }
 
     /// Issuer distinguished name (borrowed).
     #[must_use]
     pub fn issuer_name(&self) -> X509Name<'_> {
         let ptr = unsafe { sys::X509_get_issuer_name(self.ptr) } as *mut _;
-        X509Name { ptr, _owner: PhantomData }
+        X509Name {
+            ptr,
+            _owner: PhantomData,
+        }
     }
 
     /// Serial number as a signed 64-bit integer.
@@ -163,7 +169,11 @@ impl X509 {
         }
         let mut n: i64 = 0;
         let rc = unsafe { sys::ASN1_INTEGER_get_int64(std::ptr::addr_of_mut!(n), ai) };
-        if rc == 1 { Some(n) } else { None }
+        if rc == 1 {
+            Some(n)
+        } else {
+            None
+        }
     }
 
     /// Validity `notBefore` as a human-readable UTC string.
@@ -191,8 +201,10 @@ impl X509 {
         let nb = unsafe { sys::X509_get0_notBefore(self.ptr) };
         let na = unsafe { sys::X509_get0_notAfter(self.ptr) };
         // X509_cmp_time(t, NULL) < 0 → t < now; > 0 → t > now.
-        unsafe { sys::X509_cmp_time(nb, std::ptr::null_mut()) <= 0
-              && sys::X509_cmp_time(na, std::ptr::null_mut()) >= 0 }
+        unsafe {
+            sys::X509_cmp_time(nb, std::ptr::null_mut()) <= 0
+                && sys::X509_cmp_time(na, std::ptr::null_mut()) >= 0
+        }
     }
 
     /// Extract the public key (owned `Pkey<Public>`).
@@ -214,10 +226,7 @@ impl X509 {
     /// `Err` on a fatal error.
     ///
     /// # Errors
-    pub fn verify(
-        &self,
-        key: &crate::pkey::Pkey<crate::pkey::Public>,
-    ) -> Result<bool, ErrorStack> {
+    pub fn verify(&self, key: &crate::pkey::Pkey<crate::pkey::Public>) -> Result<bool, ErrorStack> {
         match unsafe { sys::X509_verify(self.ptr, key.as_ptr()) } {
             1 => Ok(true),
             0 => Ok(false),
@@ -250,7 +259,10 @@ impl X509 {
         if ptr.is_null() {
             None
         } else {
-            Some(X509Extension { ptr, _owner: PhantomData })
+            Some(X509Extension {
+                ptr,
+                _owner: PhantomData,
+            })
         }
     }
 
@@ -267,7 +279,10 @@ impl X509 {
         if ptr.is_null() {
             None
         } else {
-            Some(X509Extension { ptr, _owner: PhantomData })
+            Some(X509Extension {
+                ptr,
+                _owner: PhantomData,
+            })
         }
     }
 
@@ -299,11 +314,15 @@ impl X509Name<'_> {
     pub fn entry(&self, idx: usize) -> Option<X509NameEntry<'_>> {
         let idx_i32 = i32::try_from(idx).ok()?;
         // OpenSSL 4.x returns *const; cast is safe — borrowed, never mutated.
-        let ptr = unsafe { sys::X509_NAME_get_entry(self.ptr, idx_i32) } as *mut sys::X509_NAME_ENTRY;
+        let ptr =
+            unsafe { sys::X509_NAME_get_entry(self.ptr, idx_i32) } as *mut sys::X509_NAME_ENTRY;
         if ptr.is_null() {
             None
         } else {
-            Some(X509NameEntry { ptr, _owner: PhantomData })
+            Some(X509NameEntry {
+                ptr,
+                _owner: PhantomData,
+            })
         }
     }
 
@@ -420,11 +439,7 @@ impl X509NameOwned {
     /// # Errors
     ///
     /// Returns `Err` if the field cannot be added, or if `value.len()` exceeds `i32::MAX`.
-    pub fn add_entry_by_txt(
-        &mut self,
-        field: &CStr,
-        value: &[u8],
-    ) -> Result<(), ErrorStack> {
+    pub fn add_entry_by_txt(&mut self, field: &CStr, value: &[u8]) -> Result<(), ErrorStack> {
         let len = i32::try_from(value.len()).map_err(|_| ErrorStack::drain())?;
         // MBSTRING_UTF8 = 0x1000 → encode value as UTF-8.
         let rc = unsafe {
@@ -755,15 +770,12 @@ impl X509StoreCtx {
         if stack.is_null() {
             return Vec::new();
         }
-        let n = unsafe {
-            sys::OPENSSL_sk_num(stack.cast::<sys::OPENSSL_STACK>())
-        };
+        let n = unsafe { sys::OPENSSL_sk_num(stack.cast::<sys::OPENSSL_STACK>()) };
         let n = usize::try_from(n).unwrap_or(0);
         let mut out = Vec::with_capacity(n);
         for i in 0..n {
-            let raw = unsafe {
-                sys::OPENSSL_sk_value(stack.cast::<sys::OPENSSL_STACK>(), i as i32)
-            };
+            let raw =
+                unsafe { sys::OPENSSL_sk_value(stack.cast::<sys::OPENSSL_STACK>(), i as i32) };
             if raw.is_null() {
                 continue;
             }
@@ -817,7 +829,12 @@ impl X509Crl {
     pub fn from_pem(pem: &[u8]) -> Result<Self, ErrorStack> {
         let bio = MemBioBuf::new(pem)?;
         let ptr = unsafe {
-            sys::PEM_read_bio_X509_CRL(bio.as_ptr(), std::ptr::null_mut(), None, std::ptr::null_mut())
+            sys::PEM_read_bio_X509_CRL(
+                bio.as_ptr(),
+                std::ptr::null_mut(),
+                None,
+                std::ptr::null_mut(),
+            )
         };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
@@ -890,10 +907,7 @@ impl X509Crl {
     /// Returns `Ok(true)` if valid, `Ok(false)` if not.
     ///
     /// # Errors
-    pub fn verify(
-        &self,
-        key: &crate::pkey::Pkey<crate::pkey::Public>,
-    ) -> Result<bool, ErrorStack> {
+    pub fn verify(&self, key: &crate::pkey::Pkey<crate::pkey::Public>) -> Result<bool, ErrorStack> {
         match unsafe { sys::X509_CRL_verify(self.ptr, key.as_ptr()) } {
             1 => Ok(true),
             0 => Ok(false),
@@ -959,15 +973,24 @@ mod tests {
         name.add_entry_by_txt(c"CN", b"Test Cert").unwrap();
         name.add_entry_by_txt(c"O", b"Example Org").unwrap();
 
-        let cert = X509Builder::new().unwrap()
-            .set_version(2).unwrap()
-            .set_serial_number(1).unwrap()
-            .set_not_before_offset(0).unwrap()
-            .set_not_after_offset(365 * 86400).unwrap()
-            .set_subject_name(&name).unwrap()
-            .set_issuer_name(&name).unwrap()
-            .set_public_key(&pub_key).unwrap()
-            .sign(&priv_key, None).unwrap()
+        let cert = X509Builder::new()
+            .unwrap()
+            .set_version(2)
+            .unwrap()
+            .set_serial_number(1)
+            .unwrap()
+            .set_not_before_offset(0)
+            .unwrap()
+            .set_not_after_offset(365 * 86400)
+            .unwrap()
+            .set_subject_name(&name)
+            .unwrap()
+            .set_issuer_name(&name)
+            .unwrap()
+            .set_public_key(&pub_key)
+            .unwrap()
+            .sign(&priv_key, None)
+            .unwrap()
             .build();
 
         (cert, priv_key, pub_key)
@@ -1109,7 +1132,10 @@ mod tests {
         assert!(ctx.verify().unwrap());
 
         let chain = ctx.chain();
-        assert!(!chain.is_empty(), "verified chain should contain at least the leaf");
+        assert!(
+            !chain.is_empty(),
+            "verified chain should contain at least the leaf"
+        );
     }
 
     // ── X509Crl tests ────────────────────────────────────────────────────────

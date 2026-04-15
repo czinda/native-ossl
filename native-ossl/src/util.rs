@@ -67,13 +67,17 @@ impl SecretBuf {
     /// Allocate a zero-initialised buffer of `len` bytes.
     #[must_use]
     pub fn with_len(len: usize) -> Self {
-        SecretBuf { data: vec![0u8; len] }
+        SecretBuf {
+            data: vec![0u8; len],
+        }
     }
 
     /// Copy `data` into a new secure buffer.
     #[must_use]
     pub fn from_slice(data: &[u8]) -> Self {
-        SecretBuf { data: data.to_vec() }
+        SecretBuf {
+            data: data.to_vec(),
+        }
     }
 
     /// Number of bytes in the buffer.

@@ -137,7 +137,8 @@ fn allow_error_param_syms(mut b: bindgen::Builder) -> bindgen::Builder {
     ] {
         b = b.allowlist_item(sym);
     }
-    b.allowlist_type("OSSL_PARAM").allowlist_type("OSSL_PARAM_BLD")
+    b.allowlist_type("OSSL_PARAM")
+        .allowlist_type("OSSL_PARAM_BLD")
 }
 
 fn allow_bio_libctx_syms(mut b: bindgen::Builder) -> bindgen::Builder {
@@ -180,7 +181,8 @@ fn allow_bio_libctx_syms(mut b: bindgen::Builder) -> bindgen::Builder {
     ] {
         b = b.allowlist_item(sym);
     }
-    b.allowlist_type("OSSL_LIB_CTX").allowlist_type("OSSL_PROVIDER")
+    b.allowlist_type("OSSL_LIB_CTX")
+        .allowlist_type("OSSL_PROVIDER")
 }
 
 fn allow_digest_cipher_syms(mut b: bindgen::Builder) -> bindgen::Builder {
@@ -235,7 +237,8 @@ fn allow_digest_cipher_syms(mut b: bindgen::Builder) -> bindgen::Builder {
     ] {
         b = b.allowlist_item(sym);
     }
-    b.allowlist_type("EVP_CIPHER").allowlist_type("EVP_CIPHER_CTX")
+    b.allowlist_type("EVP_CIPHER")
+        .allowlist_type("EVP_CIPHER_CTX")
 }
 
 fn allow_mac_rand_syms(mut b: bindgen::Builder) -> bindgen::Builder {
@@ -551,7 +554,9 @@ fn allow_x509_advanced_syms(mut b: bindgen::Builder) -> bindgen::Builder {
     ] {
         b = b.allowlist_item(sym);
     }
-    b = b.allowlist_type("X509_STORE").allowlist_type("X509_STORE_CTX");
+    b = b
+        .allowlist_type("X509_STORE")
+        .allowlist_type("X509_STORE_CTX");
 
     // X509_CRL — certificate revocation list
     for sym in [
@@ -650,9 +655,7 @@ fn discover_openssl() -> OsslPaths {
         let base = std::path::PathBuf::from(&sources)
             .canonicalize()
             .unwrap_or_else(|e| {
-                panic!(
-                    "NATIVE_OSSL_OPENSSL_SOURCES={sources}: cannot canonicalize: {e}"
-                )
+                panic!("NATIVE_OSSL_OPENSSL_SOURCES={sources}: cannot canonicalize: {e}")
             });
         let include = base.join("include");
         assert!(
@@ -719,16 +722,11 @@ fn discover_openssl() -> OsslPaths {
 /// machine) when `HOST != TARGET`.  This is correct on LP64 targets where the
 /// struct layout is the same regardless of CPU ISA.  For genuinely different
 /// layouts (e.g. 32-bit targets), extend the table inside this function.
-fn compute_keydata_offset(
-    paths: &OsslPaths,
-    source_include: &PathBuf,
-    out_dir: &PathBuf,
-) {
+fn compute_keydata_offset(paths: &OsslPaths, source_include: &PathBuf, out_dir: &PathBuf) {
     let _host = std::env::var("HOST").unwrap_or_default();
     let target = std::env::var("TARGET").unwrap_or_default();
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
-    let target_pointer_width = std::env::var("CARGO_CFG_TARGET_POINTER_WIDTH")
-        .unwrap_or_default();
+    let target_pointer_width = std::env::var("CARGO_CFG_TARGET_POINTER_WIDTH").unwrap_or_default();
 
     // For 32-bit targets the struct layout differs (pointers are 4 bytes).
     // The fips-provider feature is not yet validated on 32-bit; bail early with
@@ -765,9 +763,7 @@ fn compute_keydata_offset(
     // For most cross-compilation scenarios targeting another LP64 Linux ABI the
     // host offset matches the target offset (same struct layout rules), so
     // compiling for the host gives the correct answer.
-    let cc_var = format!(
-        "CC_{}", target.replace('-', "_")
-    );
+    let cc_var = format!("CC_{}", target.replace('-', "_"));
     let cc = std::env::var(&cc_var)
         .or_else(|_| std::env::var("CC"))
         .unwrap_or_else(|_| "cc".to_string());
@@ -916,7 +912,12 @@ fn build_fips_bindings(paths: &OsslPaths, out_dir: &PathBuf) {
         .layout_tests(false)
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         // System installed OpenSSL includes (for public types like OSSL_PARAM).
-        .clang_args(paths.include_paths.iter().map(|p| format!("-I{}", p.display())))
+        .clang_args(
+            paths
+                .include_paths
+                .iter()
+                .map(|p| format!("-I{}", p.display())),
+        )
         // OpenSSL source tree include directories.
         .clang_arg(format!("-I{}", source_include.display()))
         .clang_arg(format!("-I{}", evp_local_dir.display()))
@@ -1010,7 +1011,8 @@ fn main() {
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .layout_tests(false)
         .clang_args(
-            paths.include_paths
+            paths
+                .include_paths
                 .iter()
                 .map(|p| format!("-I{}", p.display())),
         );

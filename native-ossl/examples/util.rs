@@ -15,7 +15,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut key = SecretBuf::with_len(32);
     Rand::fill(key.as_mut_slice())?;
-    println!("Random key ({} bytes): {}", key.len(), hex::encode(key.as_ref()));
+    println!(
+        "Random key ({} bytes): {}",
+        key.len(),
+        hex::encode(key.as_ref())
+    );
 
     // ── Derive key material directly into a SecretBuf ─────────────────────────
 
@@ -26,14 +30,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .salt(b"application-specific-salt")
         .info(b"encryption key")
         .derive(derived.as_mut_slice())?;
-    println!("Derived key ({} bytes): {}", derived.len(), hex::encode(derived.as_ref()));
+    println!(
+        "Derived key ({} bytes): {}",
+        derived.len(),
+        hex::encode(derived.as_ref())
+    );
 
     // ── Wrap an existing allocation ───────────────────────────────────────────
 
     let raw: Vec<u8> = vec![0x42u8; 16];
     let secret = SecretBuf::new(raw);
     // `raw` is consumed — only `secret` owns the bytes now.
-    println!("Wrapped allocation ({} bytes): {}", secret.len(), hex::encode(secret.as_ref()));
+    println!(
+        "Wrapped allocation ({} bytes): {}",
+        secret.len(),
+        hex::encode(secret.as_ref())
+    );
 
     // ── Copy from a borrowed slice ────────────────────────────────────────────
 

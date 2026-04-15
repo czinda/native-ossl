@@ -47,7 +47,7 @@ fn ml_kem() -> Result<(), Box<dyn std::error::Error>> {
     // Generate a key pair (recipient side).
     let mut kgen = KeygenCtx::new(c"ML-KEM-768")?;
     let priv_key = kgen.generate()?;
-    let pub_key  = Pkey::<Public>::from(priv_key.clone());
+    let pub_key = Pkey::<Public>::from(priv_key.clone());
     println!("Key size: {} bits", priv_key.bits());
 
     // Sender: encapsulate against the recipient's public key.
@@ -78,20 +78,23 @@ fn ml_kem() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(ossl_mldsa)]
 fn ml_dsa() -> Result<(), Box<dyn std::error::Error>> {
-    use native_ossl::pkey::{KeygenCtx, Pkey, SignInit, Signer, Verifier, Public};
+    use native_ossl::pkey::{KeygenCtx, Pkey, Public, SignInit, Signer, Verifier};
 
     println!("── ML-DSA-65 (FIPS 204) ───────────────────────────────────────");
 
     // Generate a key pair.
     let mut kgen = KeygenCtx::new(c"ML-DSA-65")?;
     let priv_key = kgen.generate()?;
-    let pub_key  = Pkey::<Public>::from(priv_key.clone());
+    let pub_key = Pkey::<Public>::from(priv_key.clone());
     println!("Key size: {} bits", priv_key.bits());
 
     let message = b"Post-quantum signature over this message";
 
     // Sign — ML-DSA does not use an external hash (digest = None).
-    let init = SignInit { digest: None, params: None };
+    let init = SignInit {
+        digest: None,
+        params: None,
+    };
     let mut signer = Signer::new(&priv_key, &init)?;
     let sig = signer.sign_oneshot(message)?;
     println!("Signature: {} bytes", sig.len());
@@ -121,20 +124,23 @@ fn ml_dsa() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(ossl_slhdsa)]
 fn slh_dsa() -> Result<(), Box<dyn std::error::Error>> {
-    use native_ossl::pkey::{KeygenCtx, Pkey, SignInit, Signer, Verifier, Public};
+    use native_ossl::pkey::{KeygenCtx, Pkey, Public, SignInit, Signer, Verifier};
 
     println!("── SLH-DSA-SHA2-128s (FIPS 205) ───────────────────────────────");
 
     // Generate a key pair.
     let mut kgen = KeygenCtx::new(c"SLH-DSA-SHA2-128s")?;
     let priv_key = kgen.generate()?;
-    let pub_key  = Pkey::<Public>::from(priv_key.clone());
+    let pub_key = Pkey::<Public>::from(priv_key.clone());
     println!("Key size: {} bits", priv_key.bits());
 
     let message = b"Hash-based post-quantum signature";
 
     // Sign — SLH-DSA is also a one-shot algorithm with no external digest.
-    let init = SignInit { digest: None, params: None };
+    let init = SignInit {
+        digest: None,
+        params: None,
+    };
     let mut signer = Signer::new(&priv_key, &init)?;
     let sig = signer.sign_oneshot(message)?;
     println!("Signature: {} bytes", sig.len());

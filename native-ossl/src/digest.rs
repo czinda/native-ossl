@@ -27,9 +27,7 @@ impl DigestAlg {
     /// Returns `Err` if the algorithm is not available.
     pub fn fetch(name: &CStr, props: Option<&CStr>) -> Result<Self, ErrorStack> {
         let props_ptr = props.map_or(std::ptr::null(), CStr::as_ptr);
-        let ptr = unsafe {
-            sys::EVP_MD_fetch(std::ptr::null_mut(), name.as_ptr(), props_ptr)
-        };
+        let ptr = unsafe { sys::EVP_MD_fetch(std::ptr::null_mut(), name.as_ptr(), props_ptr) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
@@ -47,9 +45,7 @@ impl DigestAlg {
         props: Option<&CStr>,
     ) -> Result<Self, ErrorStack> {
         let props_ptr = props.map_or(std::ptr::null(), CStr::as_ptr);
-        let ptr = unsafe {
-            sys::EVP_MD_fetch(ctx.as_ptr(), name.as_ptr(), props_ptr)
-        };
+        let ptr = unsafe { sys::EVP_MD_fetch(ctx.as_ptr(), name.as_ptr(), props_ptr) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
@@ -323,15 +319,12 @@ impl DigestAlg {
         if ctx_ptr.is_null() {
             return Err(ErrorStack::drain());
         }
-        crate::ossl_call!(sys::EVP_DigestInit_ex2(
-            ctx_ptr,
-            self.ptr,
-            std::ptr::null()
-        ))
-        .map_err(|e| {
-            unsafe { sys::EVP_MD_CTX_free(ctx_ptr) };
-            e
-        })?;
+        crate::ossl_call!(sys::EVP_DigestInit_ex2(ctx_ptr, self.ptr, std::ptr::null())).map_err(
+            |e| {
+                unsafe { sys::EVP_MD_CTX_free(ctx_ptr) };
+                e
+            },
+        )?;
         Ok(DigestCtx { ptr: ctx_ptr })
     }
 
@@ -498,6 +491,9 @@ mod tests {
         let mut out_b = [0u8; 32];
         ctx_b.finish(&mut out_b).unwrap();
 
-        assert_ne!(out_a, out_b, "different suffixes must produce different digests");
+        assert_ne!(
+            out_a, out_b,
+            "different suffixes must produce different digests"
+        );
     }
 }

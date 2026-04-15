@@ -38,9 +38,9 @@ use native_ossl::{
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-const AES_KEY_LEN:   usize = 32; // AES-256
+const AES_KEY_LEN: usize = 32; // AES-256
 const GCM_NONCE_LEN: usize = 12; // 96-bit IV — recommended for GCM
-const GCM_TAG_LEN:   usize = 16; // 128-bit authentication tag
+const GCM_TAG_LEN: usize = 16; // 128-bit authentication tag
 
 // ── Entry point ──────────────────────────────────────────────────────────────
 
@@ -113,23 +113,22 @@ fn encrypt_to_file(
     plaintext: &[u8],
     out_path: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-
     // ── 1. Load and validate the keypair ─────────────────────────────────────
 
     let cert_pem = fs::read(cert_path)?;
-    let key_pem  = fs::read(key_path)?;
+    let key_pem = fs::read(key_path)?;
 
     // When lib_ctx is Some, from_pem_in uses the libctx for key operations
     // (private key loading uses PEM_read_bio_PrivateKey_ex).  Certificate PEM
     // parsing is provider-agnostic so from_pem_in delegates to from_pem there.
     let cert = match lib_ctx {
         Some(ctx) => X509::from_pem_in(ctx, &cert_pem)?,
-        None      => X509::from_pem(&cert_pem)?,
+        None => X509::from_pem(&cert_pem)?,
     };
 
     let priv_key: Pkey<Private> = match lib_ctx {
         Some(ctx) => Pkey::<Private>::from_pem_in(ctx, &key_pem)?,
-        None      => Pkey::<Private>::from_pem(&key_pem)?,
+        None => Pkey::<Private>::from_pem(&key_pem)?,
     };
 
     // Extract the public key from the certificate (owned, increments ref count).
@@ -138,9 +137,7 @@ fn encrypt_to_file(
     // Verify the certificate and private key are a matched pair.
     // public_eq wraps EVP_PKEY_eq and compares public components only.
     if !priv_key.public_eq(&pub_key) {
-        return Err(format!(
-            "{cert_path} and {key_path} are not a matched keypair"
-        ).into());
+        return Err(format!("{cert_path} and {key_path} are not a matched keypair").into());
     }
 
     // ── 2. Generate an ephemeral AES-256-GCM session key and nonce ───────────
@@ -149,7 +146,7 @@ fn encrypt_to_file(
     // With an isolated LibCtx the DRBG hierarchy is also isolated — the FIPS
     // context has its own seeded DRBG independent of the global one.
     let mut session_key = [0u8; AES_KEY_LEN];
-    let mut nonce       = [0u8; GCM_NONCE_LEN];
+    let mut nonce = [0u8; GCM_NONCE_LEN];
     Rand::fill(&mut session_key)?;
     Rand::fill(&mut nonce)?;
 
@@ -158,7 +155,7 @@ fn encrypt_to_file(
     // fetch_in stores a clone of the Arc so the LibCtx outlives gcm_alg.
     let gcm_alg = match lib_ctx {
         Some(ctx) => CipherAlg::fetch_in(ctx, c"AES-256-GCM", None)?,
-        None      => CipherAlg::fetch(c"AES-256-GCM", None)?,
+        None => CipherAlg::fetch(c"AES-256-GCM", None)?,
     };
 
     // AeadEncryptCtx wraps CipherCtx<Encrypt> and adds tag() / set_aad().
@@ -180,7 +177,7 @@ fn encrypt_to_file(
 
     // ParamBuilder borrows the c-string literals; no heap allocation until build().
     let oaep_params = ParamBuilder::new()?
-        .push_utf8_string(c"pad-mode",    c"oaep")?
+        .push_utf8_string(c"pad-mode", c"oaep")?
         .push_utf8_string(c"oaep-digest", c"SHA-256")?
         .build()?;
 

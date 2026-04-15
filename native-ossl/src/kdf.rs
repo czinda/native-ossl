@@ -30,9 +30,8 @@ impl KdfAlg {
     ///
     /// Returns `Err` if the algorithm is not available.
     pub fn fetch(name: &CStr) -> Result<Self, ErrorStack> {
-        let ptr = unsafe {
-            sys::EVP_KDF_fetch(std::ptr::null_mut(), name.as_ptr(), std::ptr::null())
-        };
+        let ptr =
+            unsafe { sys::EVP_KDF_fetch(std::ptr::null_mut(), name.as_ptr(), std::ptr::null()) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
@@ -251,11 +250,7 @@ impl<'a> Pbkdf2Builder<'a> {
     /// The iteration count defaults to 600 000 (NIST SP 800-132 minimum for
     /// SHA-256 as of 2023).
     #[must_use]
-    pub fn new(
-        digest: &'a crate::digest::DigestAlg,
-        password: &'a [u8],
-        salt: &'a [u8],
-    ) -> Self {
+    pub fn new(digest: &'a crate::digest::DigestAlg, password: &'a [u8], salt: &'a [u8]) -> Self {
         Pbkdf2Builder {
             digest,
             password,
@@ -322,7 +317,11 @@ pub struct ScryptParams {
 impl Default for ScryptParams {
     fn default() -> Self {
         // RFC 7914 §2 interactive-login recommendation.
-        ScryptParams { n: 16_384, r: 8, p: 1 }
+        ScryptParams {
+            n: 16_384,
+            r: 8,
+            p: 1,
+        }
     }
 }
 
@@ -409,12 +408,12 @@ pub enum SshkdfKeyType {
 impl SshkdfKeyType {
     fn as_cstr(self) -> &'static CStr {
         match self {
-            Self::InitialIvClientToServer     => c"A",
-            Self::InitialIvServerToClient     => c"B",
+            Self::InitialIvClientToServer => c"A",
+            Self::InitialIvServerToClient => c"B",
             Self::EncryptionKeyClientToServer => c"C",
             Self::EncryptionKeyServerToClient => c"D",
-            Self::IntegrityKeyClientToServer  => c"E",
-            Self::IntegrityKeyServerToClient  => c"F",
+            Self::IntegrityKeyClientToServer => c"E",
+            Self::IntegrityKeyServerToClient => c"F",
         }
     }
 }
@@ -452,7 +451,13 @@ impl<'a> SshkdfBuilder<'a> {
         session_id: &'a [u8],
         key_type: SshkdfKeyType,
     ) -> Self {
-        SshkdfBuilder { digest, key, xcghash, session_id, key_type }
+        SshkdfBuilder {
+            digest,
+            key,
+            xcghash,
+            session_id,
+            key_type,
+        }
     }
 
     /// Derive key material, writing into `out`.
@@ -503,7 +508,7 @@ pub enum KbkdfMode {
 impl KbkdfMode {
     fn as_cstr(self) -> &'static CStr {
         match self {
-            KbkdfMode::Counter  => c"counter",
+            KbkdfMode::Counter => c"counter",
             KbkdfMode::Feedback => c"feedback",
         }
     }
@@ -514,7 +519,7 @@ impl KbkdfMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KbkdfCounterLen {
     /// 8-bit counter.
-    Bits8  = 8,
+    Bits8 = 8,
     /// 16-bit counter.
     Bits16 = 16,
     /// 24-bit counter.
@@ -525,7 +530,9 @@ pub enum KbkdfCounterLen {
 
 #[cfg(ossl350)]
 impl Default for KbkdfCounterLen {
-    fn default() -> Self { KbkdfCounterLen::Bits32 }
+    fn default() -> Self {
+        KbkdfCounterLen::Bits32
+    }
 }
 
 /// KBKDF key-derivation builder (NIST SP 800-108).
@@ -802,11 +809,13 @@ mod tests {
     fn hkdf_sha256_rfc5869_tc1() {
         let digest = DigestAlg::fetch(c"SHA2-256", None).unwrap();
 
-        let ikm  = [0x0b_u8; 22];
-        let salt = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-                    0x08, 0x09, 0x0a, 0x0b, 0x0c_u8];
-        let info = [0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7,
-                    0xf8, 0xf9_u8];
+        let ikm = [0x0b_u8; 22];
+        let salt = [
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c_u8,
+        ];
+        let info = [
+            0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9_u8,
+        ];
 
         let okm = HkdfBuilder::new(&digest)
             .key(&ikm)
@@ -889,11 +898,19 @@ mod tests {
         let p = ScryptParams { n: 32, r: 1, p: 1 };
 
         let dk1 = ScryptBuilder::new(b"pass1", b"salt")
-            .params(ScryptParams { n: p.n, r: p.r, p: p.p })
+            .params(ScryptParams {
+                n: p.n,
+                r: p.r,
+                p: p.p,
+            })
             .derive_to_vec(32)
             .unwrap();
         let dk2 = ScryptBuilder::new(b"pass2", b"salt")
-            .params(ScryptParams { n: p.n, r: p.r, p: p.p })
+            .params(ScryptParams {
+                n: p.n,
+                r: p.r,
+                p: p.p,
+            })
             .derive_to_vec(32)
             .unwrap();
 

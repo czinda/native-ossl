@@ -12,7 +12,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── HMAC-SHA-256 ─────────────────────────────────────────────────────────
 
     let hmac_key = b"super secret key - 32 bytes long";
-    let sha256   = DigestAlg::fetch(c"SHA2-256", None)?;
+    let sha256 = DigestAlg::fetch(c"SHA2-256", None)?;
 
     // One-shot convenience method writes into a caller-supplied buffer.
     let mut tag = [0u8; 32];
@@ -24,7 +24,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ctx.update(b"authenticate ")?;
     ctx.update(b"this message")?;
     let tag2 = ctx.finish_to_vec()?;
-    assert_eq!(tag.as_ref(), tag2.as_slice(), "streaming and one-shot must agree");
+    assert_eq!(
+        tag.as_ref(),
+        tag2.as_slice(),
+        "streaming and one-shot must agree"
+    );
     println!("HMAC-SHA-256 (streaming matches one-shot): OK");
 
     // ── HMAC via generic MacCtx ──────────────────────────────────────────────
@@ -41,7 +45,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let size = mac_ctx.mac_size();
     let mut out = vec![0u8; size];
     let written = mac_ctx.finish(&mut out)?;
-    println!("HMAC via MacCtx: {} bytes — {}", written, hex::encode(&out[..written]));
+    println!(
+        "HMAC via MacCtx: {} bytes — {}",
+        written,
+        hex::encode(&out[..written])
+    );
 
     // ── CMAC-AES-128 ─────────────────────────────────────────────────────────
 

@@ -10,24 +10,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut kgen = KeygenCtx::new(c"ED25519")?;
     let priv_key = kgen.generate()?;
-    let pub_key  = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(priv_key.clone());
+    let pub_key = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(priv_key.clone());
 
     // ── Build a self-signed certificate ──────────────────────────────────────
 
     let mut name = X509NameOwned::new()?;
     name.add_entry_by_txt(c"CN", b"example.com")?;
-    name.add_entry_by_txt(c"O",  b"Example Org")?;
-    name.add_entry_by_txt(c"C",  b"US")?;
+    name.add_entry_by_txt(c"O", b"Example Org")?;
+    name.add_entry_by_txt(c"C", b"US")?;
 
     let cert = X509Builder::new()?
-        .set_version(2)?                  // X.509 v3
+        .set_version(2)? // X.509 v3
         .set_serial_number(42)?
-        .set_not_before_offset(0)?        // valid from now
+        .set_not_before_offset(0)? // valid from now
         .set_not_after_offset(365 * 86400)? // valid for 1 year
         .set_subject_name(&name)?
-        .set_issuer_name(&name)?          // self-signed
+        .set_issuer_name(&name)? // self-signed
         .set_public_key(&pub_key)?
-        .sign(&priv_key, None)?           // Ed25519 (no explicit digest needed)
+        .sign(&priv_key, None)? // Ed25519 (no explicit digest needed)
         .build();
 
     // ── Inspect fields ────────────────────────────────────────────────────────

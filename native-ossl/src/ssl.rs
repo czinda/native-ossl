@@ -222,9 +222,7 @@ impl SslCtx {
     ///
     /// # Errors
     pub fn set_min_proto_version(&self, ver: TlsVersion) -> Result<(), ErrorStack> {
-        let rc = unsafe {
-            sys::SSL_CTX_ctrl(self.ptr, 123, ver as i64, std::ptr::null_mut())
-        };
+        let rc = unsafe { sys::SSL_CTX_ctrl(self.ptr, 123, ver as i64, std::ptr::null_mut()) };
         if rc != 1 {
             return Err(ErrorStack::drain());
         }
@@ -237,9 +235,7 @@ impl SslCtx {
     ///
     /// # Errors
     pub fn set_max_proto_version(&self, ver: TlsVersion) -> Result<(), ErrorStack> {
-        let rc = unsafe {
-            sys::SSL_CTX_ctrl(self.ptr, 124, ver as i64, std::ptr::null_mut())
-        };
+        let rc = unsafe { sys::SSL_CTX_ctrl(self.ptr, 124, ver as i64, std::ptr::null_mut()) };
         if rc != 1 {
             return Err(ErrorStack::drain());
         }
@@ -621,10 +617,7 @@ mod tests {
     }
 
     /// Build a self-signed Ed25519 certificate valid for 1 day.
-    fn make_self_signed_cert(
-        priv_key: &Pkey<Private>,
-        pub_key: &Pkey<Public>,
-    ) -> X509 {
+    fn make_self_signed_cert(priv_key: &Pkey<Private>, pub_key: &Pkey<Public>) -> X509 {
         let mut name = X509NameOwned::new().unwrap();
         name.add_entry_by_txt(c"CN", b"test").unwrap();
 
@@ -655,10 +648,7 @@ mod tests {
     /// `BIO_new_bio_pair` creates two linked BIOs:
     ///   - data written to bio1 → readable from bio2  (client→server)
     ///   - data written to bio2 → readable from bio1  (server→client)
-    fn do_handshake_pair(
-        mut client: Ssl,
-        mut server: Ssl,
-    ) -> Result<(Ssl, Ssl), SslIoError> {
+    fn do_handshake_pair(mut client: Ssl, mut server: Ssl) -> Result<(Ssl, Ssl), SslIoError> {
         let mut client_bio: *mut sys::BIO = std::ptr::null_mut();
         let mut server_bio: *mut sys::BIO = std::ptr::null_mut();
         let rc = unsafe {
@@ -779,8 +769,8 @@ mod tests {
         let client_ssl = client_ctx.new_ssl().unwrap();
         let server_ssl = server_ctx.new_ssl().unwrap();
 
-        let (mut client, mut server) = do_handshake_pair(client_ssl, server_ssl)
-            .expect("TLS 1.3 handshake failed");
+        let (mut client, mut server) =
+            do_handshake_pair(client_ssl, server_ssl).expect("TLS 1.3 handshake failed");
 
         // Exchange a small message.
         let msg = b"hello TLS 1.3";
@@ -820,8 +810,8 @@ mod tests {
         let client_ssl = client_ctx.new_ssl().unwrap();
         let server_ssl = server_ctx.new_ssl().unwrap();
 
-        let (mut client, mut server) = do_handshake_pair(client_ssl, server_ssl)
-            .expect("TLS 1.2 handshake failed");
+        let (mut client, mut server) =
+            do_handshake_pair(client_ssl, server_ssl).expect("TLS 1.2 handshake failed");
 
         // Verify data exchange works after handshake.
         client.write(b"tls12").unwrap();

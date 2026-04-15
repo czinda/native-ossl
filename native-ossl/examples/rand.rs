@@ -30,7 +30,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(ctx.state(), RandState::Ready);
     println!("DRBG strength: {} bits", ctx.strength());
 
-    let req = GenerateRequest { strength: 128, ..Default::default() };
+    let req = GenerateRequest {
+        strength: 128,
+        ..Default::default()
+    };
     let mut a = [0u8; 32];
     let mut b = [0u8; 32];
     ctx.generate(&mut a, &req)?;

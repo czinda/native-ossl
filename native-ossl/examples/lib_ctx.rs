@@ -6,9 +6,9 @@
 //!
 //! Run with: cargo run --example lib_ctx -p native-ossl
 
-use std::sync::Arc;
 use native_ossl::digest::DigestAlg;
 use native_ossl::lib_ctx::LibCtx;
+use std::sync::Arc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── Default global context ─────────────────────────────────────────────────

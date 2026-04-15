@@ -11,7 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut kgen = KeygenCtx::new(c"ED25519")?;
     let priv_key = kgen.generate()?;
-    let pub_key  = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(priv_key.clone());
+    let pub_key = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(priv_key.clone());
 
     let mut name = X509NameOwned::new()?;
     name.add_entry_by_txt(c"CN", b"example.com")?;
@@ -39,7 +39,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let loaded = Pkcs12::from_der(&der)?;
     let (recovered_key, recovered_cert, ca_chain) = loaded.parse(password)?;
 
-    println!("Recovered key algorithm: Ed25519 = {}", recovered_key.is_a(c"ED25519"));
+    println!(
+        "Recovered key algorithm: Ed25519 = {}",
+        recovered_key.is_a(c"ED25519")
+    );
     if let Some(subject) = recovered_cert.subject_name().to_string() {
         println!("Recovered cert subject:  {subject}");
     }

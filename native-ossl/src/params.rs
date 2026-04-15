@@ -102,9 +102,7 @@ impl<'a> ParamBuilder<'a> {
     ///
     /// Returns `Err` if the push fails (allocation error or key too long).
     pub fn push_int(self, key: &CStr, val: i32) -> Result<Self, ErrorStack> {
-        let rc = unsafe {
-            sys::OSSL_PARAM_BLD_push_int(self.ptr, key.as_ptr(), val)
-        };
+        let rc = unsafe { sys::OSSL_PARAM_BLD_push_int(self.ptr, key.as_ptr(), val) };
         if rc != 1 {
             return Err(ErrorStack::drain());
         }
@@ -115,9 +113,7 @@ impl<'a> ParamBuilder<'a> {
     ///
     /// # Errors
     pub fn push_uint(self, key: &CStr, val: u32) -> Result<Self, ErrorStack> {
-        let rc = unsafe {
-            sys::OSSL_PARAM_BLD_push_uint(self.ptr, key.as_ptr(), val)
-        };
+        let rc = unsafe { sys::OSSL_PARAM_BLD_push_uint(self.ptr, key.as_ptr(), val) };
         if rc != 1 {
             return Err(ErrorStack::drain());
         }
@@ -130,9 +126,7 @@ impl<'a> ParamBuilder<'a> {
     ///
     /// # Errors
     pub fn push_uint64(self, key: &CStr, val: u64) -> Result<Self, ErrorStack> {
-        let rc = unsafe {
-            sys::OSSL_PARAM_BLD_push_uint64(self.ptr, key.as_ptr(), val)
-        };
+        let rc = unsafe { sys::OSSL_PARAM_BLD_push_uint64(self.ptr, key.as_ptr(), val) };
         if rc != 1 {
             return Err(ErrorStack::drain());
         }
@@ -143,9 +137,7 @@ impl<'a> ParamBuilder<'a> {
     ///
     /// # Errors
     pub fn push_size(self, key: &CStr, val: usize) -> Result<Self, ErrorStack> {
-        let rc = unsafe {
-            sys::OSSL_PARAM_BLD_push_size_t(self.ptr, key.as_ptr(), val)
-        };
+        let rc = unsafe { sys::OSSL_PARAM_BLD_push_size_t(self.ptr, key.as_ptr(), val) };
         if rc != 1 {
             return Err(ErrorStack::drain());
         }
@@ -180,7 +172,11 @@ impl<'a> ParamBuilder<'a> {
     /// `Params` array is consumed.
     ///
     /// # Errors
-    pub fn push_octet_ptr<'b>(self, key: &CStr, val: &'b [u8]) -> Result<ParamBuilder<'b>, ErrorStack>
+    pub fn push_octet_ptr<'b>(
+        self,
+        key: &CStr,
+        val: &'b [u8],
+    ) -> Result<ParamBuilder<'b>, ErrorStack>
     where
         'a: 'b,
     {
@@ -237,12 +233,7 @@ impl<'a> ParamBuilder<'a> {
         // NOTE: If OpenSSL gains OSSL_PARAM_BLD_push_utf8_ptr exposure in future
         // bindgen output, replace the body with the pointer variant.
         let rc = unsafe {
-            sys::OSSL_PARAM_BLD_push_utf8_string(
-                self.ptr,
-                key.as_ptr(),
-                val.as_ptr(),
-                0,
-            )
+            sys::OSSL_PARAM_BLD_push_utf8_string(self.ptr, key.as_ptr(), val.as_ptr(), 0)
         };
         if rc != 1 {
             return Err(ErrorStack::drain());
@@ -356,7 +347,10 @@ impl<'a> Params<'a> {
     /// OpenSSL.  After this call the caller must not use or free `ptr`.
     #[must_use]
     pub unsafe fn from_owned_ptr(ptr: *mut sys::OSSL_PARAM) -> Params<'static> {
-        Params { ptr, _lifetime: PhantomData }
+        Params {
+            ptr,
+            _lifetime: PhantomData,
+        }
     }
 
     /// Return a mutable pointer to the first `OSSL_PARAM` element.
@@ -411,7 +405,10 @@ impl<'a> Params<'a> {
             return Err(ErrorStack::drain());
         }
         let mut val: usize = 0;
-        crate::ossl_call!(sys::OSSL_PARAM_get_size_t(elem, std::ptr::addr_of_mut!(val)))?;
+        crate::ossl_call!(sys::OSSL_PARAM_get_size_t(
+            elem,
+            std::ptr::addr_of_mut!(val)
+        ))?;
         Ok(val)
     }
 
@@ -437,7 +434,10 @@ impl<'a> Params<'a> {
             return Err(ErrorStack::drain());
         }
         let mut val: u64 = 0;
-        crate::ossl_call!(sys::OSSL_PARAM_get_uint64(elem, std::ptr::addr_of_mut!(val)))?;
+        crate::ossl_call!(sys::OSSL_PARAM_get_uint64(
+            elem,
+            std::ptr::addr_of_mut!(val)
+        ))?;
         Ok(val)
     }
 
@@ -523,9 +523,7 @@ mod tests {
             .unwrap();
 
         // Locate the specific OSSL_PARAM element by name, then get its value.
-        let elem = unsafe {
-            sys::OSSL_PARAM_locate(params.as_ptr().cast_mut(), c"mykey".as_ptr())
-        };
+        let elem = unsafe { sys::OSSL_PARAM_locate(params.as_ptr().cast_mut(), c"mykey".as_ptr()) };
         assert!(!elem.is_null(), "OSSL_PARAM_locate failed");
 
         let mut out: i32 = 0;
@@ -544,9 +542,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let elem = unsafe {
-            sys::OSSL_PARAM_locate(params.as_ptr().cast_mut(), c"blob".as_ptr())
-        };
+        let elem = unsafe { sys::OSSL_PARAM_locate(params.as_ptr().cast_mut(), c"blob".as_ptr()) };
         assert!(!elem.is_null());
 
         let mut p: *const std::os::raw::c_void = ptr::null();
@@ -578,9 +574,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let elem = unsafe {
-            sys::OSSL_PARAM_locate(params.as_ptr().cast_mut(), c"alg".as_ptr())
-        };
+        let elem = unsafe { sys::OSSL_PARAM_locate(params.as_ptr().cast_mut(), c"alg".as_ptr()) };
         assert!(!elem.is_null());
 
         let mut out: *const std::os::raw::c_char = ptr::null();

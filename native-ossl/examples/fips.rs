@@ -3,10 +3,10 @@
 //!
 //! Run with: cargo run --example fips -p native-ossl
 
-use std::sync::Arc;
 use native_ossl::digest::DigestAlg;
 use native_ossl::fips;
 use native_ossl::lib_ctx::LibCtx;
+use std::sync::Arc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── Process-wide FIPS status ───────────────────────────────────────────────
@@ -43,7 +43,10 @@ fn try_fips_context() -> Result<(), Box<dyn std::error::Error>> {
 
     // MD5 is NOT FIPS-approved — fetch fails.
     let md5_result = DigestAlg::fetch_in(&ctx, c"MD5", None);
-    assert!(md5_result.is_err(), "MD5 must not be available in a FIPS context");
+    assert!(
+        md5_result.is_err(),
+        "MD5 must not be available in a FIPS context"
+    );
     println!("MD5 correctly rejected in FIPS context: OK");
 
     Ok(())

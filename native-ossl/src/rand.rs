@@ -31,13 +31,14 @@ impl RandAlg {
     /// Returns `Err` if the algorithm is not available.
     pub fn fetch(name: &CStr, props: Option<&CStr>) -> Result<Self, ErrorStack> {
         let props_ptr = props.map_or(std::ptr::null(), CStr::as_ptr);
-        let ptr = unsafe {
-            sys::EVP_RAND_fetch(std::ptr::null_mut(), name.as_ptr(), props_ptr)
-        };
+        let ptr = unsafe { sys::EVP_RAND_fetch(std::ptr::null_mut(), name.as_ptr(), props_ptr) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
-        Ok(RandAlg { ptr, _lib_ctx: None })
+        Ok(RandAlg {
+            ptr,
+            _lib_ctx: None,
+        })
     }
 
     /// Fetch a RAND algorithm within an explicit library context.
@@ -57,13 +58,14 @@ impl RandAlg {
         props: Option<&CStr>,
     ) -> Result<Self, ErrorStack> {
         let props_ptr = props.map_or(std::ptr::null(), CStr::as_ptr);
-        let ptr = unsafe {
-            sys::EVP_RAND_fetch(ctx.as_ptr(), name.as_ptr(), props_ptr)
-        };
+        let ptr = unsafe { sys::EVP_RAND_fetch(ctx.as_ptr(), name.as_ptr(), props_ptr) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
-        Ok(RandAlg { ptr, _lib_ctx: Some(Arc::clone(ctx)) })
+        Ok(RandAlg {
+            ptr,
+            _lib_ctx: Some(Arc::clone(ctx)),
+        })
     }
 
     /// Return the raw `EVP_RAND*` pointer.  Valid for the lifetime of `self`.
@@ -258,7 +260,8 @@ impl RandCtx {
         out: &mut [u8],
         req: &GenerateRequest<'_>,
     ) -> Result<(), crate::error::ErrorStack> {
-        let (ai_ptr, ai_len) = req.additional_input
+        let (ai_ptr, ai_len) = req
+            .additional_input
             .map_or((std::ptr::null(), 0), |s| (s.as_ptr(), s.len()));
 
         let rc = unsafe {
@@ -438,12 +441,18 @@ mod tests {
         // from SEED-SRC.  Many systems cap at 128 bits without a parent DRBG.
         // Explicitly configure AES-128-CTR (128-bit strength) so instantiation
         // succeeds against the system SEED-SRC.
-        let params = crate::params::ParamBuilder::new().unwrap()
-            .push_utf8_string(c"cipher", c"AES-128-CTR").unwrap()
-            .build().unwrap();
+        let params = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_utf8_string(c"cipher", c"AES-128-CTR")
+            .unwrap()
+            .build()
+            .unwrap();
         ctx.instantiate(128, false, Some(&params)).unwrap();
 
-        let req = GenerateRequest { strength: 128, ..Default::default() };
+        let req = GenerateRequest {
+            strength: 128,
+            ..Default::default()
+        };
         let mut a = [0u8; 32];
         let mut b = [0u8; 32];
         ctx.generate(&mut a, &req).unwrap();

@@ -10,8 +10,8 @@
 //! OpenSSL headers (vtable access, `prov_ctx` helpers, `ossl_prov_is_running`,
 //! etc.) and are only meaningful when you are implementing a FIPS provider.
 
-use std::sync::Arc;
 use native_ossl_sys as sys;
+use std::sync::Arc;
 
 /// Returns `true` if the FIPS provider is loaded and available in the given
 /// library context.
@@ -37,11 +37,11 @@ pub fn is_running(libctx: Option<&Arc<crate::lib_ctx::LibCtx>>) -> bool {
 
 #[cfg(feature = "fips-provider")]
 pub(crate) mod provider_impl {
-    use std::ffi::{c_char, c_int, c_uchar, c_void, CStr};
-    use std::ptr::null;
+    use crate::error::ErrorStack;
     use native_ossl_sys as sys;
     use native_ossl_sys::fips_internal as fips_sys;
-    use crate::error::ErrorStack;
+    use std::ffi::{c_char, c_int, c_uchar, c_void, CStr};
+    use std::ptr::null;
 
     // ── Hand-written EVP_SIGNATURE vtable layout ──────────────────────────────
     //
@@ -72,8 +72,7 @@ pub(crate) mod provider_impl {
         *mut c_void,
         *const sys::OSSL_PARAM,
     ) -> c_int;
-    type FnDigestSignUpdate =
-        unsafe extern "C" fn(*mut c_void, *const c_uchar, usize) -> c_int;
+    type FnDigestSignUpdate = unsafe extern "C" fn(*mut c_void, *const c_uchar, usize) -> c_int;
     type FnDigestSignFinal =
         unsafe extern "C" fn(*mut c_void, *mut c_uchar, *mut usize, usize) -> c_int;
     type FnDigestSign = unsafe extern "C" fn(
@@ -90,17 +89,10 @@ pub(crate) mod provider_impl {
         *mut c_void,
         *const sys::OSSL_PARAM,
     ) -> c_int;
-    type FnDigestVerifyUpdate =
-        unsafe extern "C" fn(*mut c_void, *const c_uchar, usize) -> c_int;
-    type FnDigestVerifyFinal =
-        unsafe extern "C" fn(*mut c_void, *const c_uchar, usize) -> c_int;
-    type FnDigestVerify = unsafe extern "C" fn(
-        *mut c_void,
-        *const c_uchar,
-        usize,
-        *const c_uchar,
-        usize,
-    ) -> c_int;
+    type FnDigestVerifyUpdate = unsafe extern "C" fn(*mut c_void, *const c_uchar, usize) -> c_int;
+    type FnDigestVerifyFinal = unsafe extern "C" fn(*mut c_void, *const c_uchar, usize) -> c_int;
+    type FnDigestVerify =
+        unsafe extern "C" fn(*mut c_void, *const c_uchar, usize, *const c_uchar, usize) -> c_int;
     type FnFreectx = unsafe extern "C" fn(*mut c_void);
 
     /// Mirror of `evp_signature_st` with only the function pointer fields we
@@ -123,19 +115,19 @@ pub(crate) mod provider_impl {
     /// - `_tail`               [216, 296)
     #[repr(C)]
     struct EvpSignatureVtable {
-        _header:             [u8; 40],
-        newctx:              Option<FnNewctx>,
-        _skip_a:             [u8; 96],  // 48..144
-        digest_sign_init:    Option<FnDigestSignInit>,
-        digest_sign_update:  Option<FnDigestSignUpdate>,
-        digest_sign_final:   Option<FnDigestSignFinal>,
-        digest_sign:         Option<FnDigestSign>,
-        digest_verify_init:  Option<FnDigestVerifyInit>,
+        _header: [u8; 40],
+        newctx: Option<FnNewctx>,
+        _skip_a: [u8; 96], // 48..144
+        digest_sign_init: Option<FnDigestSignInit>,
+        digest_sign_update: Option<FnDigestSignUpdate>,
+        digest_sign_final: Option<FnDigestSignFinal>,
+        digest_sign: Option<FnDigestSign>,
+        digest_verify_init: Option<FnDigestVerifyInit>,
         digest_verify_update: Option<FnDigestVerifyUpdate>,
         digest_verify_final: Option<FnDigestVerifyFinal>,
-        digest_verify:       Option<FnDigestVerify>,
-        freectx:             Option<FnFreectx>,
-        _tail:               [u8; 80],  // 216..296
+        digest_verify: Option<FnDigestVerify>,
+        freectx: Option<FnFreectx>,
+        _tail: [u8; 80], // 216..296
     }
 
     // Compile-time assertion that the struct has the right total size.
@@ -162,7 +154,7 @@ pub(crate) mod provider_impl {
     pub fn set_error_state() {
         unsafe {
             fips_sys::ossl_set_error_state(
-                fips_sys::OSSL_SELF_TEST_TYPE_PCT.as_ptr() as *const c_char,
+                fips_sys::OSSL_SELF_TEST_TYPE_PCT.as_ptr() as *const c_char
             );
         }
     }
@@ -207,10 +199,7 @@ pub(crate) mod provider_impl {
     ///
     /// # Safety
     /// Both pointers must be valid.
-    pub unsafe fn prov_ctx_set_libctx(
-        ctx: *mut fips_sys::prov_ctx_st,
-        libctx: *mut c_void,
-    ) {
+    pub unsafe fn prov_ctx_set_libctx(ctx: *mut fips_sys::prov_ctx_st, libctx: *mut c_void) {
         fips_sys::ossl_prov_ctx_set0_libctx(ctx, libctx as *mut fips_sys::OSSL_LIB_CTX);
     }
 
@@ -295,7 +284,10 @@ pub(crate) mod provider_impl {
                 return Err(ErrorStack::drain());
             }
 
-            Ok(ProviderSignatureCtx { vtable: vtable_opaque, ctx })
+            Ok(ProviderSignatureCtx {
+                vtable: vtable_opaque,
+                ctx,
+            })
         }
 
         fn vtable(&self) -> *mut EvpSignatureVtable {
@@ -353,10 +345,7 @@ pub(crate) mod provider_impl {
         /// Finalise digest-sign and write into `signature`.
         ///
         /// Returns the number of bytes written.
-        pub fn digest_sign_final(
-            &mut self,
-            signature: &mut [u8],
-        ) -> Result<usize, ErrorStack> {
+        pub fn digest_sign_final(&mut self, signature: &mut [u8]) -> Result<usize, ErrorStack> {
             let mut siglen: usize = signature.len();
             // SAFETY: self.vtable and self.ctx are valid (see digest_sign_init).
             // signature is a valid mutable slice; siglen is initialised to its length.
@@ -390,7 +379,7 @@ pub(crate) mod provider_impl {
         ) -> Result<usize, ErrorStack> {
             let (sigptr, sigcap) = match &mut signature {
                 Some(s) => (s.as_mut_ptr() as *mut c_uchar, s.len()),
-                None    => (std::ptr::null_mut(), 0usize),
+                None => (std::ptr::null_mut(), 0usize),
             };
             let mut siglen = sigcap;
             // SAFETY: self.vtable and self.ctx are valid (see digest_sign_init).
@@ -400,8 +389,12 @@ pub(crate) mod provider_impl {
                 match (*self.vtable()).digest_sign {
                     Some(f) => {
                         if f(
-                            self.ctx, sigptr, &mut siglen, sigcap,
-                            tbs.as_ptr() as *const c_uchar, tbs.len(),
+                            self.ctx,
+                            sigptr,
+                            &mut siglen,
+                            sigcap,
+                            tbs.as_ptr() as *const c_uchar,
+                            tbs.len(),
                         ) != 1
                         {
                             return Err(ErrorStack::drain());
@@ -476,11 +469,7 @@ pub(crate) mod provider_impl {
         }
 
         /// One-shot digest-verify.  Returns `Ok(())` if the signature is valid.
-        pub fn digest_verify(
-            &mut self,
-            signature: &[u8],
-            tbs: &[u8],
-        ) -> Result<(), ErrorStack> {
+        pub fn digest_verify(&mut self, signature: &[u8], tbs: &[u8]) -> Result<(), ErrorStack> {
             // SAFETY: self.vtable and self.ctx are valid (see digest_sign_init).
             // Both slices' as_ptr()/len() are valid for their respective lifetimes.
             unsafe {
@@ -538,14 +527,8 @@ pub(crate) mod provider_impl {
 
 #[cfg(feature = "fips-provider")]
 pub use provider_impl::{
-    check_state_ok,
-    set_error_state,
-    prov_ctx_new,
-    prov_ctx_free,
-    prov_ctx_set_handle,
-    prov_ctx_set_libctx,
-    prov_ctx_get_libctx,
-    ProviderSignatureCtx,
+    check_state_ok, prov_ctx_free, prov_ctx_get_libctx, prov_ctx_new, prov_ctx_set_handle,
+    prov_ctx_set_libctx, set_error_state, ProviderSignatureCtx,
 };
 
 // Re-export the prov_ctx_st type alias so callers can name it.

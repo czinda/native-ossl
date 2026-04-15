@@ -35,11 +35,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── Build a minimal CA and end-entity certificate pair ───────────────────
 
     let mut kgen = KeygenCtx::new(c"ED25519")?;
-    let ca_priv  = kgen.generate()?;
-    let ca_pub   = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(ca_priv.clone());
+    let ca_priv = kgen.generate()?;
+    let ca_pub = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(ca_priv.clone());
 
-    let ee_priv  = kgen.generate()?;
-    let ee_pub   = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(ee_priv.clone());
+    let ee_priv = kgen.generate()?;
+    let ee_pub = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(ee_priv.clone());
 
     let ca_cert = make_cert(&ca_priv, &ca_pub, b"Test CA", 1)?;
     let ee_cert = make_cert(&ee_priv, &ee_pub, b"end-entity.example.com", 42)?;

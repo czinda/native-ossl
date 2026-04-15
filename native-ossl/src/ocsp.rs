@@ -169,9 +169,7 @@ impl OcspCertId {
         issuer: &crate::x509::X509,
     ) -> Result<Self, ErrorStack> {
         let dgst_ptr = digest.map_or(std::ptr::null(), crate::digest::DigestAlg::as_ptr);
-        let ptr = unsafe {
-            sys::OCSP_cert_to_id(dgst_ptr, subject.as_ptr(), issuer.as_ptr())
-        };
+        let ptr = unsafe { sys::OCSP_cert_to_id(dgst_ptr, subject.as_ptr(), issuer.as_ptr()) };
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
@@ -217,11 +215,7 @@ impl OcspRequest {
         let mut p = der.as_ptr();
         let len = i64::try_from(der.len()).unwrap_or(i64::MAX);
         let result = unsafe {
-            sys::d2i_OCSP_REQUEST(
-                std::ptr::addr_of_mut!(ptr),
-                std::ptr::addr_of_mut!(p),
-                len,
-            )
+            sys::d2i_OCSP_REQUEST(std::ptr::addr_of_mut!(ptr), std::ptr::addr_of_mut!(p), len)
         };
         if result.is_null() {
             return Err(ErrorStack::drain());
@@ -258,9 +252,7 @@ impl OcspRequest {
         }
         let mut buf = vec![0u8; len as usize];
         let mut out_ptr = buf.as_mut_ptr();
-        let written = unsafe {
-            sys::i2d_OCSP_REQUEST(self.ptr, std::ptr::addr_of_mut!(out_ptr))
-        };
+        let written = unsafe { sys::i2d_OCSP_REQUEST(self.ptr, std::ptr::addr_of_mut!(out_ptr)) };
         if written < 0 {
             return Err(ErrorStack::drain());
         }
@@ -296,11 +288,7 @@ impl OcspBasicResp {
     /// Returns `Ok(true)` if the signature is valid.
     ///
     /// # Errors
-    pub fn verify(
-        &self,
-        store: &crate::x509::X509Store,
-        flags: u64,
-    ) -> Result<bool, ErrorStack> {
+    pub fn verify(&self, store: &crate::x509::X509Store, flags: u64) -> Result<bool, ErrorStack> {
         match unsafe {
             sys::OCSP_basic_verify(self.ptr, std::ptr::null_mut(), store.as_ptr(), flags)
         } {
@@ -331,11 +319,11 @@ impl OcspBasicResp {
         &self,
         cert_id: &OcspCertId,
     ) -> Result<Option<OcspSingleStatus>, ErrorStack> {
-        let mut status: i32   = -1;
-        let mut reason: i32   = -1;
-        let mut revtime:  *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
-        let mut thisupd:  *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
-        let mut nextupd:  *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
+        let mut status: i32 = -1;
+        let mut reason: i32 = -1;
+        let mut revtime: *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
+        let mut thisupd: *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
+        let mut nextupd: *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
 
         let rc = unsafe {
             sys::OCSP_resp_find_status(
@@ -430,11 +418,7 @@ impl OcspResponse {
         let mut p = der.as_ptr();
         let len = i64::try_from(der.len()).unwrap_or(i64::MAX);
         let result = unsafe {
-            sys::d2i_OCSP_RESPONSE(
-                std::ptr::addr_of_mut!(ptr),
-                std::ptr::addr_of_mut!(p),
-                len,
-            )
+            sys::d2i_OCSP_RESPONSE(std::ptr::addr_of_mut!(ptr), std::ptr::addr_of_mut!(p), len)
         };
         if result.is_null() {
             return Err(ErrorStack::drain());
@@ -452,9 +436,7 @@ impl OcspResponse {
         }
         let mut buf = vec![0u8; len as usize];
         let mut out_ptr = buf.as_mut_ptr();
-        let written = unsafe {
-            sys::i2d_OCSP_RESPONSE(self.ptr, std::ptr::addr_of_mut!(out_ptr))
-        };
+        let written = unsafe { sys::i2d_OCSP_RESPONSE(self.ptr, std::ptr::addr_of_mut!(out_ptr)) };
         if written < 0 {
             return Err(ErrorStack::drain());
         }
@@ -537,9 +519,7 @@ fn generalizedtime_to_str(t: *mut sys::ASN1_GENERALIZEDTIME) -> Option<String> {
             return None;
         }
     };
-    let rc = unsafe {
-        sys::ASN1_TIME_print(bio.as_ptr(), t.cast::<sys::ASN1_TIME>())
-    };
+    let rc = unsafe { sys::ASN1_TIME_print(bio.as_ptr(), t.cast::<sys::ASN1_TIME>()) };
     if rc != 1 {
         unsafe { sys::ERR_clear_error() };
         return None;
@@ -556,7 +536,12 @@ mod tests {
     use crate::x509::{X509Builder, X509NameOwned};
 
     /// Build a minimal CA + end-entity certificate pair for testing.
-    fn make_ca_and_ee() -> (crate::x509::X509, Pkey<Private>, crate::x509::X509, Pkey<Private>) {
+    fn make_ca_and_ee() -> (
+        crate::x509::X509,
+        Pkey<Private>,
+        crate::x509::X509,
+        Pkey<Private>,
+    ) {
         // CA key + cert (self-signed)
         let mut ca_kgen = KeygenCtx::new(c"ED25519").unwrap();
         let ca_priv = ca_kgen.generate().unwrap();
@@ -565,15 +550,24 @@ mod tests {
         let mut ca_name = X509NameOwned::new().unwrap();
         ca_name.add_entry_by_txt(c"CN", b"OCSP Test CA").unwrap();
 
-        let ca_cert = X509Builder::new().unwrap()
-            .set_version(2).unwrap()
-            .set_serial_number(1).unwrap()
-            .set_not_before_offset(0).unwrap()
-            .set_not_after_offset(365 * 86400).unwrap()
-            .set_subject_name(&ca_name).unwrap()
-            .set_issuer_name(&ca_name).unwrap()
-            .set_public_key(&ca_pub).unwrap()
-            .sign(&ca_priv, None).unwrap()
+        let ca_cert = X509Builder::new()
+            .unwrap()
+            .set_version(2)
+            .unwrap()
+            .set_serial_number(1)
+            .unwrap()
+            .set_not_before_offset(0)
+            .unwrap()
+            .set_not_after_offset(365 * 86400)
+            .unwrap()
+            .set_subject_name(&ca_name)
+            .unwrap()
+            .set_issuer_name(&ca_name)
+            .unwrap()
+            .set_public_key(&ca_pub)
+            .unwrap()
+            .sign(&ca_priv, None)
+            .unwrap()
             .build();
 
         // EE key + cert (signed by CA)
@@ -584,15 +578,24 @@ mod tests {
         let mut ee_name = X509NameOwned::new().unwrap();
         ee_name.add_entry_by_txt(c"CN", b"OCSP Test EE").unwrap();
 
-        let ee_cert = X509Builder::new().unwrap()
-            .set_version(2).unwrap()
-            .set_serial_number(2).unwrap()
-            .set_not_before_offset(0).unwrap()
-            .set_not_after_offset(365 * 86400).unwrap()
-            .set_subject_name(&ee_name).unwrap()
-            .set_issuer_name(&ca_name).unwrap()
-            .set_public_key(&ee_pub).unwrap()
-            .sign(&ca_priv, None).unwrap()
+        let ee_cert = X509Builder::new()
+            .unwrap()
+            .set_version(2)
+            .unwrap()
+            .set_serial_number(2)
+            .unwrap()
+            .set_not_before_offset(0)
+            .unwrap()
+            .set_not_after_offset(365 * 86400)
+            .unwrap()
+            .set_subject_name(&ee_name)
+            .unwrap()
+            .set_issuer_name(&ca_name)
+            .unwrap()
+            .set_public_key(&ee_pub)
+            .unwrap()
+            .sign(&ca_priv, None)
+            .unwrap()
             .build();
 
         (ca_cert, ca_priv, ee_cert, ee_priv)

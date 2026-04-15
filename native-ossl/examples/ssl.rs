@@ -16,7 +16,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut kgen = KeygenCtx::new(c"ED25519")?;
     let priv_key = kgen.generate()?;
-    let pub_key  = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(priv_key.clone());
+    let pub_key = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(priv_key.clone());
 
     let mut name = X509NameOwned::new()?;
     name.add_entry_by_txt(c"CN", b"localhost")?;
@@ -72,19 +72,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for step in 0..20 {
         if !client_done {
             match client.connect() {
-                Ok(()) => { client_done = true; println!("Client handshake done at step {step}"); }
+                Ok(()) => {
+                    client_done = true;
+                    println!("Client handshake done at step {step}");
+                }
                 Err(SslIoError::WantRead | SslIoError::WantWrite) => {}
                 Err(e) => return Err(format!("client error: {e}").into()),
             }
         }
         if !server_done {
             match server.accept() {
-                Ok(()) => { server_done = true; println!("Server handshake done at step {step}"); }
+                Ok(()) => {
+                    server_done = true;
+                    println!("Server handshake done at step {step}");
+                }
                 Err(SslIoError::WantRead | SslIoError::WantWrite) => {}
                 Err(e) => return Err(format!("server error: {e}").into()),
             }
         }
-        if client_done && server_done { break; }
+        if client_done && server_done {
+            break;
+        }
     }
     assert!(client_done && server_done, "handshake did not complete");
 
@@ -98,7 +106,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ── Application data exchange ──────────────────────────────────────────────
 
-    let request  = b"GET / HTTP/1.0\r\n\r\n";
+    let request = b"GET / HTTP/1.0\r\n\r\n";
     let response = b"HTTP/1.0 200 OK\r\n\r\nHello, TLS!";
 
     let written = client.write(request)?;

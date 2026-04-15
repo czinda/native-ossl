@@ -1,5 +1,5 @@
 use bindgen::callbacks::{IntKind, ParseCallbacks};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// `OPENSSL_VERSION_NUMBER` is a hex integer macro of the form 0xMNN00PPSL.
 /// We parse it in `int_macro` to enforce the minimum version floor.
@@ -714,7 +714,7 @@ fn discover_openssl() -> OsslPaths {
 /// ```
 ///
 /// Using the C compiler's `offsetof` guarantees correctness across all
-/// supported 64-bit LP64 targets (x86_64, aarch64, riscv64, s390x, …).
+/// supported 64-bit LP64 targets (`x86_64`, aarch64, riscv64, s390x, …).
 /// The constant is exposed through `native_ossl_sys::fips_internal` and used
 /// in `Pkey::keydata()` instead of a hardcoded literal.
 ///
@@ -722,7 +722,7 @@ fn discover_openssl() -> OsslPaths {
 /// machine) when `HOST != TARGET`.  This is correct on LP64 targets where the
 /// struct layout is the same regardless of CPU ISA.  For genuinely different
 /// layouts (e.g. 32-bit targets), extend the table inside this function.
-fn compute_keydata_offset(paths: &OsslPaths, source_include: &PathBuf, out_dir: &PathBuf) {
+fn compute_keydata_offset(paths: &OsslPaths, source_include: &Path, out_dir: &Path) {
     let _host = std::env::var("HOST").unwrap_or_default();
     let target = std::env::var("TARGET").unwrap_or_default();
     let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
@@ -731,13 +731,12 @@ fn compute_keydata_offset(paths: &OsslPaths, source_include: &PathBuf, out_dir: 
     // For 32-bit targets the struct layout differs (pointers are 4 bytes).
     // The fips-provider feature is not yet validated on 32-bit; bail early with
     // a clear message rather than silently using a wrong offset.
-    if target_pointer_width == "32" {
-        panic!(
-            "fips-provider is not yet ported to 32-bit target {target}.\n\
-             The evp_pkey_st::keydata offset is architecture-dependent and\n\
-             has not been verified on 32-bit platforms."
-        );
-    }
+    assert!(
+        target_pointer_width != "32",
+        "fips-provider is not yet ported to 32-bit target {target}.\n\
+         The evp_pkey_st::keydata offset is architecture-dependent and\n\
+         has not been verified on 32-bit platforms."
+    );
 
     let probe_src = out_dir.join("keydata_probe.c");
     // The probe mirrors the same #define guards as fips_wrapper.h so it sees
@@ -822,14 +821,14 @@ fn compute_keydata_offset(paths: &OsslPaths, source_include: &PathBuf, out_dir: 
 }
 
 /// Generates `fips_bindings.rs` by including non-public OpenSSL headers that
-/// expose the `EVP_SIGNATURE` vtable struct, `evp_pkey_st` internals, PROV_CTX
+/// expose the `EVP_SIGNATURE` vtable struct, `evp_pkey_st` internals, `PROV_CTX`
 /// helpers, and `ossl_prov_*` functions required by a FIPS provider.
 ///
 /// Requires the `OPENSSL_SOURCE_DIR` environment variable to point to the root
 /// of the OpenSSL source tree (the directory containing `crypto/`, `include/`,
 /// and `providers/`).  The installed public headers (from pkg-config) are still
 /// used for types like `OSSL_PARAM` and `BIO`.
-fn build_fips_bindings(paths: &OsslPaths, out_dir: &PathBuf) {
+fn build_fips_bindings(paths: &OsslPaths, out_dir: &Path) {
     let source_dir = std::env::var("OPENSSL_SOURCE_DIR").unwrap_or_else(|_| {
         panic!(
             "OPENSSL_SOURCE_DIR must be set when building with the fips-provider feature.\n\

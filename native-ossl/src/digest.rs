@@ -240,6 +240,43 @@ impl DigestCtx {
         ))
     }
 
+    /// Allocate an uninitialised `EVP_MD_CTX`.
+    ///
+    /// The context is not associated with any algorithm yet.  Use this when a
+    /// raw context handle is needed before a higher-level init call (e.g.
+    /// `EVP_DigestSignInit_ex`).
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `EVP_MD_CTX_new` fails.
+    pub fn new_empty() -> Result<Self, ErrorStack> {
+        let ptr = unsafe { sys::EVP_MD_CTX_new() };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(DigestCtx { ptr })
+    }
+
+    /// Reinitialise this context for reuse with the given algorithm.
+    ///
+    /// Calls `EVP_DigestInit_ex2`.  Pass `None` for `params` when no extra
+    /// initialisation parameters are required.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `EVP_DigestInit_ex2` fails.
+    pub fn reinit(
+        &mut self,
+        alg: &DigestAlg,
+        params: Option<&crate::params::Params<'_>>,
+    ) -> Result<(), ErrorStack> {
+        crate::ossl_call!(sys::EVP_DigestInit_ex2(
+            self.ptr,
+            alg.ptr,
+            params.map_or(std::ptr::null(), super::params::Params::as_ptr),
+        ))
+    }
+
     /// Construct a `DigestCtx` from a raw, owned `EVP_MD_CTX*`.
     ///
     /// # Safety

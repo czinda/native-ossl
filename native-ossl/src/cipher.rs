@@ -358,3 +358,267 @@ impl CipherAlg {
     }
 }
 
+// ── AEAD types (Phase 4.2) ────────────────────────────────────────────────────
+
+/// AEAD encryption context (GCM, CCM, ChaCha20-Poly1305).
+pub struct AeadEncryptCtx(CipherCtx<Encrypt>);
+
+impl AeadEncryptCtx {
+    /// Create an AEAD encryption context.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `alg` is not an AEAD cipher (`EVP_CIPH_FLAG_AEAD_CIPHER` not set).
+    ///
+    /// # Errors
+    pub fn new(
+        alg: &CipherAlg,
+        key: &[u8],
+        iv: &[u8],
+        params: Option<&crate::params::Params<'_>>,
+    ) -> Result<Self, ErrorStack> {
+        assert!(alg.is_aead(), "CipherAlg is not an AEAD algorithm");
+        Ok(AeadEncryptCtx(alg.encrypt(key, iv, params)?))
+    }
+
+    /// Set additional authenticated data (AAD).  Call before first `update`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `aad.len() > i32::MAX` (effectively impossible in practice).
+    ///
+    /// # Errors
+    pub fn set_aad(&mut self, aad: &[u8]) -> Result<(), ErrorStack> {
+        // AAD is fed via EVP_EncryptUpdate with output = NULL.
+        let alen = i32::try_from(aad.len()).expect("AAD too large for EVP_EncryptUpdate");
+        let mut outl: i32 = 0;
+        crate::ossl_call!(sys::EVP_EncryptUpdate(
+            self.0.ptr,
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(outl),
+            aad.as_ptr(),
+            alen
+        ))
+    }
+
+    /// Feed `input` into the AEAD cipher; write to `output`.
+    ///
+    /// # Errors
+    pub fn update(&mut self, input: &[u8], output: &mut [u8]) -> Result<usize, ErrorStack> {
+        self.0.update(input, output)
+    }
+
+    /// Flush any remaining bytes.  Must be called before `tag`.
+    ///
+    /// # Errors
+    pub fn finalize(&mut self, output: &mut [u8]) -> Result<usize, ErrorStack> {
+        self.0.finalize(output)
+    }
+
+    /// Retrieve the authentication tag after `finalize`.
+    ///
+    /// `tag` must be 16 bytes for GCM (`EVP_CTRL_GCM_GET_TAG = 16`).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `tag.len() > i32::MAX`.
+    ///
+    /// # Errors
+    pub fn tag(&self, tag: &mut [u8]) -> Result<(), ErrorStack> {
+        // EVP_CTRL_GCM_GET_TAG = 16
+        let tlen = i32::try_from(tag.len()).expect("tag slice too large");
+        let rc = unsafe {
+            sys::EVP_CIPHER_CTX_ctrl(
+                self.0.ptr,
+                16, // EVP_CTRL_GCM_GET_TAG
+                tlen,
+                tag.as_mut_ptr().cast(),
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+}
+
+/// AEAD decryption context.
+pub struct AeadDecryptCtx(CipherCtx<Decrypt>);
+
+impl AeadDecryptCtx {
+    /// Create an AEAD decryption context.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `alg` is not an AEAD cipher.
+    ///
+    /// # Errors
+    pub fn new(
+        alg: &CipherAlg,
+        key: &[u8],
+        iv: &[u8],
+        params: Option<&crate::params::Params<'_>>,
+    ) -> Result<Self, ErrorStack> {
+        assert!(alg.is_aead(), "CipherAlg is not an AEAD algorithm");
+        Ok(AeadDecryptCtx(alg.decrypt(key, iv, params)?))
+    }
+
+    /// Set AAD before first `update`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `aad.len() > i32::MAX`.
+    ///
+    /// # Errors
+    pub fn set_aad(&mut self, aad: &[u8]) -> Result<(), ErrorStack> {
+        let alen = i32::try_from(aad.len()).expect("AAD too large for EVP_DecryptUpdate");
+        let mut outl: i32 = 0;
+        crate::ossl_call!(sys::EVP_DecryptUpdate(
+            self.0.ptr,
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(outl),
+            aad.as_ptr(),
+            alen
+        ))
+    }
+
+    /// Feed `input` into the cipher; write to `output`.
+    ///
+    /// # Errors
+    pub fn update(&mut self, input: &[u8], output: &mut [u8]) -> Result<usize, ErrorStack> {
+        self.0.update(input, output)
+    }
+
+    /// Set the expected authentication tag before `finalize`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `tag.len() > i32::MAX`.
+    ///
+    /// # Errors
+    pub fn set_tag(&mut self, tag: &[u8]) -> Result<(), ErrorStack> {
+        // EVP_CTRL_GCM_SET_TAG = 17
+        let tlen = i32::try_from(tag.len()).expect("tag slice too large");
+        let rc = unsafe {
+            sys::EVP_CIPHER_CTX_ctrl(
+                self.0.ptr,
+                17, // EVP_CTRL_GCM_SET_TAG
+                tlen,
+                // OpenSSL API is not const-correct here; cast away const.
+                tag.as_ptr().cast_mut().cast(),
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+
+    /// Finalise — returns `Err` if authentication tag verification fails.
+    ///
+    /// # Errors
+    pub fn finalize(&mut self, output: &mut [u8]) -> Result<usize, ErrorStack> {
+        self.0.finalize(output)
+    }
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fetch_aes_256_gcm_properties() {
+        let alg = CipherAlg::fetch(c"AES-256-GCM", None).unwrap();
+        assert_eq!(alg.key_len(), 32);
+        assert_eq!(alg.iv_len(), 12);
+        assert_eq!(alg.block_size(), 1);
+        assert!(alg.is_aead());
+    }
+
+    #[test]
+    fn fetch_aes_256_cbc_properties() {
+        let alg = CipherAlg::fetch(c"AES-256-CBC", None).unwrap();
+        assert_eq!(alg.key_len(), 32);
+        assert_eq!(alg.iv_len(), 16);
+        assert_eq!(alg.block_size(), 16);
+        assert!(!alg.is_aead());
+    }
+
+    #[test]
+    fn fetch_nonexistent_fails() {
+        assert!(CipherAlg::fetch(c"NONEXISTENT_CIPHER_XYZ", None).is_err());
+    }
+
+    #[test]
+    fn clone_then_drop_both() {
+        let alg = CipherAlg::fetch(c"AES-256-GCM", None).unwrap();
+        let alg2 = alg.clone();
+        drop(alg);
+        drop(alg2);
+    }
+
+    /// AES-256-CBC round-trip encrypt + decrypt.
+    #[test]
+    fn aes_256_cbc_round_trip() {
+        let alg = CipherAlg::fetch(c"AES-256-CBC", None).unwrap();
+        let key = [0x42u8; 32];
+        let iv = [0x24u8; 16];
+        let plaintext = b"Hello, cipher world!";
+
+        // Encrypt.
+        let mut enc = alg.encrypt(&key, &iv, None).unwrap();
+        let mut ciphertext = vec![0u8; plaintext.len() + alg.block_size()];
+        let n = enc.update(plaintext, &mut ciphertext).unwrap();
+        let m = enc.finalize(&mut ciphertext[n..]).unwrap();
+        ciphertext.truncate(n + m);
+
+        // Decrypt.
+        let mut dec = alg.decrypt(&key, &iv, None).unwrap();
+        let mut recovered = vec![0u8; ciphertext.len() + alg.block_size()];
+        let n2 = dec.update(&ciphertext, &mut recovered).unwrap();
+        let m2 = dec.finalize(&mut recovered[n2..]).unwrap();
+        recovered.truncate(n2 + m2);
+
+        assert_eq!(recovered, plaintext);
+    }
+
+    /// AES-256-GCM AEAD: encrypt → tag → decrypt → verify; tag corruption → Err.
+    #[test]
+    fn aes_256_gcm_round_trip_and_tag_failure() {
+        let alg = CipherAlg::fetch(c"AES-256-GCM", None).unwrap();
+        let key = [0x11u8; 32];
+        let iv = [0x22u8; 12];
+        let aad = b"additional data";
+        let plaintext = b"secret message!";
+
+        // Encrypt.
+        let mut enc = AeadEncryptCtx::new(&alg, &key, &iv, None).unwrap();
+        enc.set_aad(aad).unwrap();
+        let mut ciphertext = vec![0u8; plaintext.len()];
+        let n = enc.update(plaintext, &mut ciphertext).unwrap();
+        enc.finalize(&mut ciphertext[n..]).unwrap();
+        let mut tag = [0u8; 16];
+        enc.tag(&mut tag).unwrap();
+
+        // Decrypt with correct tag — must succeed.
+        let mut dec = AeadDecryptCtx::new(&alg, &key, &iv, None).unwrap();
+        dec.set_aad(aad).unwrap();
+        let mut recovered = vec![0u8; ciphertext.len()];
+        let n2 = dec.update(&ciphertext, &mut recovered).unwrap();
+        dec.set_tag(&tag).unwrap();
+        dec.finalize(&mut recovered[n2..]).unwrap();
+        assert_eq!(&recovered[..n2], plaintext);
+
+        // Decrypt with corrupted tag — must fail.
+        let mut bad_tag = tag;
+        bad_tag[0] ^= 0xff;
+        let mut dec2 = AeadDecryptCtx::new(&alg, &key, &iv, None).unwrap();
+        dec2.set_aad(aad).unwrap();
+        let mut dummy = vec![0u8; ciphertext.len()];
+        dec2.update(&ciphertext, &mut dummy).unwrap();
+        dec2.set_tag(&bad_tag).unwrap();
+        assert!(dec2.finalize(&mut dummy).is_err());
+    }
+}

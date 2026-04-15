@@ -467,6 +467,94 @@ fn allow_ssl_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         .allowlist_type("SSL_METHOD")
 }
 
+fn allow_x509_advanced_syms(mut b: bindgen::Builder) -> bindgen::Builder {
+    // OPENSSL_STACK — raw stack primitives needed to iterate STACK_OF(X509).
+    for sym in [
+        "OPENSSL_sk_num",
+        "OPENSSL_sk_value",
+        "OPENSSL_sk_pop_free",
+        "OPENSSL_sk_free",
+        "OPENSSL_sk_new_null",
+        "OPENSSL_sk_push",
+    ] {
+        b = b.allowlist_function(sym);
+    }
+    b = b.allowlist_type("OPENSSL_STACK");
+
+    // X509_STORE — trust store
+    for sym in [
+        "X509_STORE_new",
+        "X509_STORE_free",
+        "X509_STORE_up_ref",
+        "X509_STORE_add_cert",
+        "X509_STORE_add_crl",
+        "X509_STORE_set_flags",
+        "X509_STORE_CTX_new",
+        "X509_STORE_CTX_free",
+        "X509_STORE_CTX_init",
+        "X509_STORE_CTX_get_error",
+        "X509_STORE_CTX_get0_chain",
+        "X509_verify_cert",
+    ] {
+        b = b.allowlist_item(sym);
+    }
+    b = b.allowlist_type("X509_STORE").allowlist_type("X509_STORE_CTX");
+
+    // X509_CRL — certificate revocation list
+    for sym in [
+        "X509_CRL_new",
+        "X509_CRL_new_ex",
+        "X509_CRL_free",
+        "X509_CRL_up_ref",
+        "PEM_read_bio_X509_CRL",
+        "PEM_write_bio_X509_CRL",
+        "d2i_X509_CRL_bio",
+        "i2d_X509_CRL_bio",
+        "X509_CRL_get_issuer",
+        "X509_CRL_get0_lastUpdate",
+        "X509_CRL_get0_nextUpdate",
+        "X509_CRL_verify",
+    ] {
+        b = b.allowlist_item(sym);
+    }
+    b = b.allowlist_type("X509_CRL");
+
+    // PKCS12 — PFX bundles
+    for sym in [
+        "PKCS12_new",
+        "PKCS12_free",
+        "d2i_PKCS12_bio",
+        "i2d_PKCS12_bio",
+        "PKCS12_parse",
+        "PKCS12_create_ex",
+    ] {
+        b = b.allowlist_item(sym);
+    }
+    b = b.allowlist_type("PKCS12");
+
+    // OCSP — certificate status
+    for sym in [
+        "OCSP_REQUEST_new",
+        "OCSP_REQUEST_free",
+        "d2i_OCSP_REQUEST",
+        "i2d_OCSP_REQUEST",
+        "OCSP_RESPONSE_new",
+        "OCSP_RESPONSE_free",
+        "d2i_OCSP_RESPONSE",
+        "i2d_OCSP_RESPONSE",
+        "OCSP_response_status",
+        "OCSP_response_get1_basic",
+        "OCSP_BASICRESP_new",
+        "OCSP_BASICRESP_free",
+        "OCSP_basic_verify",
+    ] {
+        b = b.allowlist_item(sym);
+    }
+    b.allowlist_type("OCSP_REQUEST")
+        .allowlist_type("OCSP_RESPONSE")
+        .allowlist_type("OCSP_BASICRESP")
+}
+
 // ── Entry point ───────────────────────────────────────────────────────────────
 
 fn main() {
@@ -492,6 +580,7 @@ fn main() {
         b"#include <openssl/evp.h>\n\
           #include <openssl/bio.h>\n\
           #include <openssl/x509.h>\n\
+          #include <openssl/x509_vfy.h>\n\
           #include <openssl/ssl.h>\n\
           #include <openssl/rand.h>\n\
           #include <openssl/kdf.h>\n\
@@ -499,7 +588,10 @@ fn main() {
           #include <openssl/param_build.h>\n\
           #include <openssl/core_names.h>\n\
           #include <openssl/crypto.h>\n\
-          #include <openssl/provider.h>\n",
+          #include <openssl/provider.h>\n\
+          #include <openssl/pkcs12.h>\n\
+          #include <openssl/ocsp.h>\n\
+          #include <openssl/stack.h>\n",
     )
     .expect("failed to write wrapper.h");
 
@@ -523,6 +615,7 @@ fn main() {
     builder = allow_signature_syms(builder);
     builder = allow_kdf_syms(builder);
     builder = allow_x509_syms(builder);
+    builder = allow_x509_advanced_syms(builder);
     builder = allow_ssl_syms(builder);
 
     let bindings = builder

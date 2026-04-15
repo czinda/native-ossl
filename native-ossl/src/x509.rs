@@ -598,6 +598,314 @@ impl Drop for X509Builder {
     }
 }
 
+// ── X509Store — trust store ────────────────────────────────────────────────────
+
+/// An OpenSSL certificate trust store (`X509_STORE*`).
+///
+/// Cloneable via `X509_STORE_up_ref`; wrapping in `Arc<X509Store>` is safe.
+pub struct X509Store {
+    ptr: *mut sys::X509_STORE,
+}
+
+unsafe impl Send for X509Store {}
+unsafe impl Sync for X509Store {}
+
+impl Clone for X509Store {
+    fn clone(&self) -> Self {
+        unsafe { sys::X509_STORE_up_ref(self.ptr) };
+        X509Store { ptr: self.ptr }
+    }
+}
+
+impl Drop for X509Store {
+    fn drop(&mut self) {
+        unsafe { sys::X509_STORE_free(self.ptr) };
+    }
+}
+
+impl X509Store {
+    /// Create an empty trust store.
+    ///
+    /// # Errors
+    pub fn new() -> Result<Self, ErrorStack> {
+        let ptr = unsafe { sys::X509_STORE_new() };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(X509Store { ptr })
+    }
+
+    /// Add a trusted certificate to the store.
+    ///
+    /// The certificate's reference count is incremented internally.
+    ///
+    /// # Errors
+    pub fn add_cert(&mut self, cert: &X509) -> Result<(), ErrorStack> {
+        let rc = unsafe { sys::X509_STORE_add_cert(self.ptr, cert.ptr) };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+
+    /// Add a CRL to the store.
+    ///
+    /// # Errors
+    pub fn add_crl(&mut self, crl: &X509Crl) -> Result<(), ErrorStack> {
+        let rc = unsafe { sys::X509_STORE_add_crl(self.ptr, crl.ptr) };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+
+    /// Set verification flags (e.g. `X509_V_FLAG_CRL_CHECK`).
+    ///
+    /// # Errors
+    pub fn set_flags(&mut self, flags: u64) -> Result<(), ErrorStack> {
+        let rc = unsafe { sys::X509_STORE_set_flags(self.ptr, flags) };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+
+    /// Return the raw `X509_STORE*` pointer.
+    #[must_use]
+    pub(crate) fn as_ptr(&self) -> *mut sys::X509_STORE {
+        self.ptr
+    }
+}
+
+// ── X509StoreCtx — verification context ──────────────────────────────────────
+
+/// A chain-verification context (`X509_STORE_CTX*`).
+///
+/// Create with [`X509StoreCtx::new`], initialise with [`X509StoreCtx::init`],
+/// then call [`X509StoreCtx::verify`].
+pub struct X509StoreCtx {
+    ptr: *mut sys::X509_STORE_CTX,
+}
+
+impl Drop for X509StoreCtx {
+    fn drop(&mut self) {
+        unsafe { sys::X509_STORE_CTX_free(self.ptr) };
+    }
+}
+
+unsafe impl Send for X509StoreCtx {}
+
+impl X509StoreCtx {
+    /// Allocate a new, uninitialised verification context.
+    ///
+    /// # Errors
+    pub fn new() -> Result<Self, ErrorStack> {
+        let ptr = unsafe { sys::X509_STORE_CTX_new() };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(X509StoreCtx { ptr })
+    }
+
+    /// Initialise the context for verifying `cert` against `store`.
+    ///
+    /// Call this before [`Self::verify`].
+    ///
+    /// # Errors
+    pub fn init(&mut self, store: &X509Store, cert: &X509) -> Result<(), ErrorStack> {
+        let rc = unsafe {
+            sys::X509_STORE_CTX_init(self.ptr, store.ptr, cert.ptr, std::ptr::null_mut())
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+
+    /// Verify the certificate chain.
+    ///
+    /// Returns `Ok(true)` if the chain is valid, `Ok(false)` if not (call
+    /// [`Self::error`] to retrieve the error code), or `Err` on a fatal error.
+    ///
+    /// # Errors
+    pub fn verify(&mut self) -> Result<bool, ErrorStack> {
+        match unsafe { sys::X509_verify_cert(self.ptr) } {
+            1 => Ok(true),
+            0 => Ok(false),
+            _ => Err(ErrorStack::drain()),
+        }
+    }
+
+    /// OpenSSL verification error code after a failed [`Self::verify`].
+    ///
+    /// Returns 0 (`X509_V_OK`) if no error occurred.  See `<openssl/x509_vfy.h>`
+    /// for the full list of `X509_V_ERR_*` constants.
+    #[must_use]
+    pub fn error(&self) -> i32 {
+        unsafe { sys::X509_STORE_CTX_get_error(self.ptr) }
+    }
+
+    /// Collect the verified chain into a `Vec<X509>`.
+    ///
+    /// Only meaningful after a successful [`Self::verify`].  Returns an empty
+    /// `Vec` if the chain is not available.
+    #[must_use]
+    pub fn chain(&self) -> Vec<X509> {
+        let stack = unsafe { sys::X509_STORE_CTX_get0_chain(self.ptr) };
+        if stack.is_null() {
+            return Vec::new();
+        }
+        let n = unsafe {
+            sys::OPENSSL_sk_num(stack.cast::<sys::OPENSSL_STACK>())
+        };
+        let n = usize::try_from(n).unwrap_or(0);
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            let raw = unsafe {
+                sys::OPENSSL_sk_value(stack.cast::<sys::OPENSSL_STACK>(), i as i32)
+            };
+            if raw.is_null() {
+                continue;
+            }
+            // up_ref so each X509 in the Vec has its own reference.
+            let cert_ptr = raw.cast::<sys::X509>();
+            unsafe { sys::X509_up_ref(cert_ptr) };
+            out.push(X509 { ptr: cert_ptr });
+        }
+        out
+    }
+}
+
+// ── X509Crl — certificate revocation list ─────────────────────────────────────
+
+/// An X.509 certificate revocation list (`X509_CRL*`).
+///
+/// Cloneable via `X509_CRL_up_ref`.
+pub struct X509Crl {
+    ptr: *mut sys::X509_CRL,
+}
+
+unsafe impl Send for X509Crl {}
+unsafe impl Sync for X509Crl {}
+
+impl Clone for X509Crl {
+    fn clone(&self) -> Self {
+        unsafe { sys::X509_CRL_up_ref(self.ptr) };
+        X509Crl { ptr: self.ptr }
+    }
+}
+
+impl Drop for X509Crl {
+    fn drop(&mut self) {
+        unsafe { sys::X509_CRL_free(self.ptr) };
+    }
+}
+
+impl X509Crl {
+    /// Construct from a raw, owned `X509_CRL*`.
+    ///
+    /// # Safety
+    ///
+    /// `ptr` must be a valid, non-null `X509_CRL*` whose ownership is transferred.
+    pub(crate) unsafe fn from_ptr(ptr: *mut sys::X509_CRL) -> Self {
+        X509Crl { ptr }
+    }
+
+    /// Load a CRL from PEM bytes.
+    ///
+    /// # Errors
+    pub fn from_pem(pem: &[u8]) -> Result<Self, ErrorStack> {
+        let bio = MemBioBuf::new(pem)?;
+        let ptr = unsafe {
+            sys::PEM_read_bio_X509_CRL(bio.as_ptr(), std::ptr::null_mut(), None, std::ptr::null_mut())
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(unsafe { Self::from_ptr(ptr) })
+    }
+
+    /// Load a CRL from DER bytes.
+    ///
+    /// # Errors
+    pub fn from_der(der: &[u8]) -> Result<Self, ErrorStack> {
+        let bio = MemBioBuf::new(der)?;
+        let ptr = unsafe { sys::d2i_X509_CRL_bio(bio.as_ptr(), std::ptr::null_mut()) };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(unsafe { Self::from_ptr(ptr) })
+    }
+
+    /// Serialise the CRL to PEM.
+    ///
+    /// # Errors
+    pub fn to_pem(&self) -> Result<Vec<u8>, ErrorStack> {
+        let mut bio = MemBio::new()?;
+        let rc = unsafe { sys::PEM_write_bio_X509_CRL(bio.as_ptr(), self.ptr) };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(bio.into_vec())
+    }
+
+    /// Serialise the CRL to DER.
+    ///
+    /// # Errors
+    pub fn to_der(&self) -> Result<Vec<u8>, ErrorStack> {
+        let mut bio = MemBio::new()?;
+        let rc = unsafe { sys::i2d_X509_CRL_bio(bio.as_ptr(), self.ptr) };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(bio.into_vec())
+    }
+
+    /// Issuer distinguished name (borrowed).
+    #[must_use]
+    pub fn issuer_name(&self) -> X509Name<'_> {
+        let ptr = unsafe { sys::X509_CRL_get_issuer(self.ptr) };
+        X509Name { ptr, _owner: PhantomData }
+    }
+
+    /// `thisUpdate` field as a human-readable string.
+    #[must_use]
+    pub fn last_update_str(&self) -> Option<String> {
+        let t = unsafe { sys::X509_CRL_get0_lastUpdate(self.ptr) };
+        asn1_time_to_str(t)
+    }
+
+    /// `nextUpdate` field as a human-readable string.
+    #[must_use]
+    pub fn next_update_str(&self) -> Option<String> {
+        let t = unsafe { sys::X509_CRL_get0_nextUpdate(self.ptr) };
+        asn1_time_to_str(t)
+    }
+
+    /// Verify this CRL was signed by `key`.
+    ///
+    /// Returns `Ok(true)` if valid, `Ok(false)` if not.
+    ///
+    /// # Errors
+    pub fn verify(
+        &self,
+        key: &crate::pkey::Pkey<crate::pkey::Public>,
+    ) -> Result<bool, ErrorStack> {
+        match unsafe { sys::X509_CRL_verify(self.ptr, key.as_ptr()) } {
+            1 => Ok(true),
+            0 => Ok(false),
+            _ => Err(ErrorStack::drain()),
+        }
+    }
+
+    /// Raw `X509_CRL*` pointer for use by internal APIs.
+    #[must_use]
+    #[allow(dead_code)]
+    pub(crate) fn as_ptr(&self) -> *mut sys::X509_CRL {
+        self.ptr
+    }
+}
+
 // ── Private helpers ───────────────────────────────────────────────────────────
 
 /// Convert an `ASN1_TIME*` to a human-readable string via `ASN1_TIME_print`.
@@ -751,5 +1059,92 @@ mod tests {
 
         // cert was not signed by other_pub → should return Ok(false).
         assert!(!cert.verify(&other_pub).unwrap());
+    }
+
+    // ── X509Store / X509StoreCtx tests ──────────────────────────────────────
+
+    #[test]
+    fn x509_store_add_cert_and_verify() {
+        let (cert, _, _) = make_self_signed();
+
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        // Self-signed cert trusted by its own store → should verify.
+        assert!(ctx.verify().unwrap());
+    }
+
+    #[test]
+    fn x509_store_verify_untrusted_fails() {
+        let (cert, _, _) = make_self_signed();
+        // Empty store (nothing trusted).
+        let store = X509Store::new().unwrap();
+
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        assert!(!ctx.verify().unwrap());
+        // Error code must be non-zero.
+        assert_ne!(ctx.error(), 0);
+    }
+
+    #[test]
+    fn x509_store_ctx_chain_populated_after_verify() {
+        let (cert, _, _) = make_self_signed();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        assert!(ctx.verify().unwrap());
+
+        let chain = ctx.chain();
+        assert!(!chain.is_empty(), "verified chain should contain at least the leaf");
+    }
+
+    // ── X509Crl tests ────────────────────────────────────────────────────────
+
+    // A minimal CRL signed by an RSA/SHA-256 CA (generated via the openssl CLI).
+    const TEST_CRL_PEM: &[u8] = b"\
+-----BEGIN X509 CRL-----\n\
+MIIBVjBAMA0GCSqGSIb3DQEBCwUAMBExDzANBgNVBAMMBlJTQSBDQRcNMjYwNDE1\n\
+MTUwNDEzWhcNMjYwNTE1MTUwNDEzWjANBgkqhkiG9w0BAQsFAAOCAQEAi209u0hh\n\
+Vz42YaqLplQwBoYCjtjETenl4xXRNcFOYU6Y+FmR66XNGkl9HbPClrz3hRMnbBYr\n\
+OQJfWQOKS9lS0zpEI4qtlH/H1JBNGwiY32HMqf5HULn0w0ARvmoXR4NzsCecK22G\n\
+gN61k5FCCpPY8HztsuoHMHAQ65W1WfBiTWu8ZH0nCCU0CA4MSaPZUiNt8/mJZzTG\n\
+UwTGcZ/hcHQMpocBX40nE7ta5opcIpjG+q2uiCWhXwoqmYsLvdJ+Obw20bLirMHt\n\
+UsmESTw5G+vcRCudoiSw89Z/jzsYq8yuFhRzF9kA/RtqCoQ+ylQSSH5hxzW2+bPd\n\
+QPHivSGDiUhH6Q==\n\
+-----END X509 CRL-----\n";
+
+    #[test]
+    fn crl_pem_round_trip() {
+        let crl = X509Crl::from_pem(TEST_CRL_PEM).unwrap();
+        // issuer_name should be non-empty (RSA CA)
+        let issuer = crl.issuer_name();
+        assert!(issuer.entry_count() > 0);
+        // last_update and next_update are present.
+        assert!(crl.last_update_str().is_some());
+        assert!(crl.next_update_str().is_some());
+        // to_pem produces a valid CRL PEM.
+        let pem = crl.to_pem().unwrap();
+        assert!(pem.starts_with(b"-----BEGIN X509 CRL-----"));
+    }
+
+    #[test]
+    fn crl_der_round_trip() {
+        let crl = X509Crl::from_pem(TEST_CRL_PEM).unwrap();
+        let der = crl.to_der().unwrap();
+        assert!(!der.is_empty());
+        let crl2 = X509Crl::from_der(&der).unwrap();
+        assert_eq!(crl2.to_der().unwrap(), der);
+    }
+
+    #[test]
+    fn crl_clone() {
+        let crl = X509Crl::from_pem(TEST_CRL_PEM).unwrap();
+        let crl2 = crl.clone();
+        assert_eq!(crl.to_der().unwrap(), crl2.to_der().unwrap());
     }
 }

@@ -104,6 +104,26 @@ FIPS tests load a `LibCtx`, load the `fips` and `base` providers, and fetch
 algorithms from that isolated context. They are skipped if the FIPS provider is
 not installed.
 
+## OpenSSL 4.0 Version-Gated Features
+
+Some APIs (`DigestCtx::serialize_size`, `DigestCtx::serialize`, `DigestCtx::deserialize`)
+are only compiled when the installed OpenSSL is version 4.0 or later. The build
+system detects this automatically:
+
+- `native-ossl-sys/build.rs` checks `OPENSSL_VERSION_NUMBER >= 0x4000_0000` at
+  bindgen time and emits `cargo::rustc-cfg=ossl400` plus `cargo::metadata=OSSL400=1`.
+- `native-ossl/build.rs` reads the `DEP_SSL_OSSL400` env var forwarded by Cargo
+  and re-emits `cargo::rustc-cfg=ossl400` for the wrapper crate.
+
+No manual flag is needed. To confirm which cfg flags are active for a build:
+
+```bash
+cargo rustc -p native-ossl -- --print=cfg 2>&1 | grep ossl
+```
+
+Tests for these features are gated with `#[cfg(ossl400)]` and are automatically
+skipped when building against OpenSSL 3.x.
+
 ## Integration Tests
 
 Integration tests live in `native-ossl/tests/`:

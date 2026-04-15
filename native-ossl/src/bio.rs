@@ -183,20 +183,45 @@ pub struct Bio {
 }
 
 impl Bio {
+    /// Create a linked in-memory BIO pair suitable for in-process TLS.
+    ///
+    /// Returns `(bio1, bio2)` where data written to `bio1` is readable from
+    /// `bio2` and vice-versa.  Pass each half to [`crate::ssl::Ssl::set_bio_duplex`] on
+    /// the client and server `Ssl` objects respectively.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if OpenSSL fails to allocate the pair.
+    pub fn new_pair() -> Result<(Self, Self), crate::error::ErrorStack> {
+        let mut b1: *mut sys::BIO = std::ptr::null_mut();
+        let mut b2: *mut sys::BIO = std::ptr::null_mut();
+        let rc = unsafe {
+            sys::BIO_new_bio_pair(
+                std::ptr::addr_of_mut!(b1),
+                0,
+                std::ptr::addr_of_mut!(b2),
+                0,
+            )
+        };
+        if rc != 1 {
+            return Err(crate::error::ErrorStack::drain());
+        }
+        Ok((Bio { ptr: b1 }, Bio { ptr: b2 }))
+    }
+
     /// Wrap a raw `BIO*` transferring ownership to this `Bio`.
     ///
     /// # Safety
     ///
     /// `ptr` must be a valid, non-null `BIO*` that the caller is giving up ownership of.
     #[must_use]
-    #[allow(dead_code)] // used by ssl module added in Phase 8
+    #[allow(dead_code)] // used by ssl tests
     pub(crate) unsafe fn from_ptr_owned(ptr: *mut sys::BIO) -> Self {
         Bio { ptr }
     }
 
     /// Return the raw `BIO*` pointer.  Valid for the lifetime of `self`.
     #[must_use]
-    #[allow(dead_code)] // used by ssl module added in Phase 8
     pub(crate) fn as_ptr(&self) -> *mut sys::BIO {
         self.ptr
     }

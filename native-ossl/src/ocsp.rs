@@ -236,13 +236,15 @@ impl OcspRequest {
     ///
     /// # Errors
     pub fn add_cert_id(&mut self, cert_id: OcspCertId) -> Result<(), ErrorStack> {
-        // OCSP_request_add0_id transfers ownership of the CERTID — do not free.
+        // OCSP_request_add0_id transfers ownership of the CERTID on success only.
+        // Do not forget cert_id until after the null check — on failure the CERTID
+        // is NOT consumed by OpenSSL and must still be freed by our Drop impl.
         let rc = unsafe { sys::OCSP_request_add0_id(self.ptr, cert_id.ptr) };
-        // Prevent OcspCertId's drop from freeing the pointer (ownership transferred).
-        std::mem::forget(cert_id);
         if rc.is_null() {
             return Err(ErrorStack::drain());
         }
+        // Success: ownership transferred; suppress Drop.
+        std::mem::forget(cert_id);
         Ok(())
     }
 
@@ -386,8 +388,11 @@ impl OcspBasicResp {
                 std::ptr::addr_of_mut!(nextupd),
             )
         };
-        if rc != 1 {
-            return Ok(false); // cert not in response
+        // rc == 1 → found; rc == 0 → not found; negative → fatal error.
+        match rc {
+            1 => {}
+            0 => return Ok(false),
+            _ => return Err(ErrorStack::drain()),
         }
         match unsafe { sys::OCSP_check_validity(thisupd, nextupd, sec as i64, maxsec as i64) } {
             1 => Ok(true),
@@ -495,7 +500,11 @@ impl OcspResponse {
         cert_id: &OcspCertId,
     ) -> Result<Option<OcspSingleStatus>, ErrorStack> {
         let basic = self.basic()?;
-        basic.verify(store, 0)?;
+        // verify() returns Ok(false) when the signature is invalid — treat that
+        // as an error to prevent certificate status from an unverified response.
+        if !basic.verify(store, 0)? {
+            return Err(ErrorStack::drain());
+        }
         basic.find_status(cert_id)
     }
 
@@ -519,11 +528,20 @@ fn generalizedtime_to_str(t: *mut sys::ASN1_GENERALIZEDTIME) -> Option<String> {
     }
     // ASN1_GENERALIZEDTIME is typedef'd to asn1_string_st, same as ASN1_TIME.
     // ASN1_TIME_print handles both UTCTime and GeneralizedTime.
-    let mut bio = MemBio::new().ok()?;
+    let mut bio = match MemBio::new() {
+        Ok(b) => b,
+        Err(_) => {
+            // BIO allocation failed; clear the error queue so callers do not
+            // see a stale allocation error as if it came from their own call.
+            unsafe { sys::ERR_clear_error() };
+            return None;
+        }
+    };
     let rc = unsafe {
         sys::ASN1_TIME_print(bio.as_ptr(), t.cast::<sys::ASN1_TIME>())
     };
     if rc != 1 {
+        unsafe { sys::ERR_clear_error() };
         return None;
     }
     String::from_utf8(bio.into_vec()).ok()

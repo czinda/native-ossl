@@ -18,6 +18,7 @@
 - [Random Numbers](guide/rand.md)
 - [X.509 Certificates](guide/x509.md)
 - [TLS](guide/ssl.md)
+- [FIPS](guide/fips.md)
 
 # Developer Guide
 

@@ -63,6 +63,17 @@ impl MacAlg {
     pub(crate) fn as_ptr(&self) -> *const sys::EVP_MAC {
         self.ptr
     }
+
+    /// Return the canonical name of this MAC algorithm (e.g. `"HMAC"`, `"CMAC"`).
+    ///
+    /// The returned reference is valid for the lifetime of `self`.
+    #[must_use]
+    pub(crate) fn name(&self) -> &CStr {
+        // SAFETY: EVP_MAC_get0_name returns a pointer into the EVP_MAC object's
+        // internal storage.  It is valid for the lifetime of the EVP_MAC*, which
+        // is at least as long as &self.
+        unsafe { CStr::from_ptr(sys::EVP_MAC_get0_name(self.ptr)) }
+    }
 }
 
 impl Clone for MacAlg {

@@ -64,6 +64,11 @@ fn allow_error_param_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "OSSL_PARAM_set_int",
         "OSSL_PARAM_set_uint",
         "OSSL_PARAM_set_size_t",
+        "OSSL_PARAM_get_int64",
+        "OSSL_PARAM_get_uint64",
+        "OSSL_PARAM_get_long",
+        "OSSL_PARAM_get_BN",
+        "OSSL_PARAM_BLD_push_BN",
         "OSSL_PARAM_modified",
         "OSSL_PARAM_locate",
         "OPENSSL_cleanse",
@@ -182,6 +187,7 @@ fn allow_mac_rand_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "EVP_MAC_CTX_get_mac_size",
         "EVP_MAC_CTX_get_block_size",
         "EVP_MAC_CTX_get0_mac",
+        "EVP_MAC_get0_name",
     ] {
         b = b.allowlist_item(sym);
     }
@@ -265,6 +271,9 @@ fn allow_pkey_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "EVP_DigestVerifyUpdate",
         "EVP_DigestVerifyFinal",
         "EVP_DigestVerify",
+        "EVP_PKEY_fromdata_init",
+        "EVP_PKEY_fromdata",
+        "EVP_PKEY_todata",
     ] {
         b = b.allowlist_item(sym);
     }
@@ -286,6 +295,19 @@ fn allow_kdf_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         b = b.allowlist_item(sym);
     }
     b.allowlist_type("EVP_KDF").allowlist_type("EVP_KDF_CTX")
+}
+
+fn allow_bignum_syms(mut b: bindgen::Builder) -> bindgen::Builder {
+    for sym in [
+        "BN_bin2bn",
+        "BN_bn2bin",
+        "BN_bn2nativepad",
+        "BN_num_bits",
+        "BN_free",
+    ] {
+        b = b.allowlist_function(sym);
+    }
+    b.allowlist_type("BIGNUM")
 }
 
 fn allow_x509_syms(mut b: bindgen::Builder) -> bindgen::Builder {
@@ -458,6 +480,7 @@ fn main() {
     builder = allow_digest_cipher_syms(builder);
     builder = allow_mac_rand_syms(builder);
     builder = allow_pkey_syms(builder);
+    builder = allow_bignum_syms(builder);
     builder = allow_kdf_syms(builder);
     builder = allow_x509_syms(builder);
     builder = allow_ssl_syms(builder);

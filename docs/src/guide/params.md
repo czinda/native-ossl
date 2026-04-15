@@ -4,7 +4,8 @@
 
 OpenSSL 3.x passes configuration to algorithms and contexts through arrays of `OSSL_PARAM`
 structures. Each entry is a key-value pair. The `ParamBuilder<'a>` type provides a fluent,
-typed API for constructing these arrays.
+typed API for constructing these arrays, and `Params<'a>` provides typed getters for reading
+values back out.
 
 Most callers never need `ParamBuilder` directly — it is used internally by algorithm
 constructors and KDF builders. You need it when:
@@ -12,6 +13,7 @@ constructors and KDF builders. You need it when:
 - Configuring RSA-OAEP padding mode and digest
 - Passing scrypt/PBKDF2 parameters at derive time
 - Customising KMAC with a customisation string
+- Importing or querying key material via `Pkey::from_params` / `Pkey::get_params`
 
 ## `ParamBuilder<'a>`
 
@@ -44,6 +46,9 @@ impl<'a> ParamBuilder<'a> {
     // UTF-8 string — accepts a &'static CStr; copies in practice (see notes)
     pub fn push_utf8_ptr(self, key: &CStr, val: &'static CStr) -> Result<Self, ErrorStack>;
 
+    // BIGNUM from big-endian bytes — copies into builder-internal storage
+    pub fn push_bn(self, key: &CStr, bigendian_bytes: &[u8]) -> Result<Self, ErrorStack>;
+
     /// Finalise and return the OSSL_PARAM array. Consumes the builder.
     pub fn build(self) -> Result<Params<'a>, ErrorStack>;
 }
@@ -53,12 +58,38 @@ impl<'a> ParamBuilder<'a> {
 
 ```rust
 pub struct Params<'a> { /* OSSL_PARAM* */ }
+
+impl<'a> Params<'a> {
+    // Adopt an OpenSSL-allocated array (e.g. from EVP_PKEY_todata).
+    // SAFETY: ptr must be a valid OSSL_PARAM_END-terminated array.
+    pub unsafe fn from_owned_ptr(ptr: *mut OSSL_PARAM) -> Params<'static>;
+
+    // Mutable pointer — pass to EVP_PKEY_get_params for in-place query fill.
+    pub fn as_mut_ptr(&mut self) -> *mut OSSL_PARAM;
+
+    // Membership test
+    pub fn has_param(&self, key: &CStr) -> bool;
+
+    // Integer getters
+    pub fn get_int(&self, key: &CStr)    -> Result<i32,   ErrorStack>;
+    pub fn get_uint(&self, key: &CStr)   -> Result<u32,   ErrorStack>;
+    pub fn get_size_t(&self, key: &CStr) -> Result<usize, ErrorStack>;
+    pub fn get_i64(&self, key: &CStr)    -> Result<i64,   ErrorStack>;
+    pub fn get_u64(&self, key: &CStr)    -> Result<u64,   ErrorStack>;
+
+    // BIGNUM — allocates a Vec<u8> of big-endian bytes
+    pub fn get_bn(&self, key: &CStr) -> Result<Vec<u8>, ErrorStack>;
+
+    // Zero-copy borrows — valid for the lifetime of &self
+    pub fn get_octet_string(&self, key: &CStr) -> Result<&[u8], ErrorStack>;
+    pub fn get_utf8_string(&self, key: &CStr)  -> Result<&CStr, ErrorStack>;
+}
 ```
 
 `Params` is `Send + Sync`. Pass it to any OpenSSL function that accepts `const OSSL_PARAM[]`.
 The lifetime `'a` covers any borrowed slice stored via `push_octet_ptr`.
 
-## Copy vs. Pointer Reference
+## Copy vs. Pointer Reference (Building)
 
 | Method | Copies data? | Use when |
 |--------|-------------|---------|
@@ -67,11 +98,53 @@ The lifetime `'a` covers any borrowed slice stored via `push_octet_ptr`.
 | `push_utf8_string` | **Yes** | Short runtime strings |
 | `push_utf8_ptr`    | No (intent) | `'static` string literals like `c"oaep"` |
 | `push_int/uint/…`  | n/a | Integer values always copied |
+| `push_bn`          | **Yes** | Bytes converted to BIGNUM; caller's slice not retained |
 
 > **Note on `push_utf8_ptr`**: The underlying C function
 > `OSSL_PARAM_BLD_push_utf8_ptr` is not reliably available across OpenSSL builds.
 > This method falls back to `push_utf8_string`, which copies. The `'static`
 > signature documents intent; the copy of a short literal is negligible.
+
+## Allocation vs. Zero-Copy (Reading)
+
+| Getter | Allocates? | Notes |
+|--------|-----------|-------|
+| `get_int` / `get_uint` / `get_size_t` / `get_i64` / `get_u64` | No | Scalar read |
+| `get_bn` | **Yes** — `Vec<u8>` | Must convert the internal `BIGNUM` to bytes |
+| `get_octet_string` | No | Returns `&[u8]` borrowing from the `Params` array |
+| `get_utf8_string`  | No | Returns `&CStr` borrowing from the `Params` array |
+
+`get_octet_string` and `get_utf8_string` return references whose lifetime is tied
+to `&self`. They cannot outlive the `Params` value they were read from.
+
+## `from_owned_ptr` and `as_mut_ptr`
+
+These two methods cover the ownership-transfer patterns needed when interacting
+directly with OpenSSL functions that allocate or fill `OSSL_PARAM` arrays.
+
+**`from_owned_ptr`** — use when OpenSSL returns a freshly allocated array and you
+want `Params` to own and free it:
+
+```ignore
+// EVP_PKEY_todata allocates a new OSSL_PARAM array.
+// Params::from_owned_ptr wraps it and will call OSSL_PARAM_free on drop.
+let exported: Params<'static> = unsafe { Params::from_owned_ptr(raw_ptr) };
+```
+
+**`as_mut_ptr`** — use when you pre-build a query array (with null data pointers)
+and pass it to `EVP_PKEY_get_params` for in-place fill:
+
+```ignore
+// Build a query array asking only for the public exponent.
+let mut query = ParamBuilder::new()?
+    .push_octet_slice(c"e", &[])?  // placeholder — OpenSSL will fill this
+    .build()?;
+key.get_params(&mut query)?;
+let e_bytes = query.get_bn(c"e")?;
+```
+
+In practice, prefer `Pkey::export()` and `Pkey::get_params()` over raw pointer
+manipulation. See [Asymmetric Keys](pkey.md) for examples.
 
 ## RSA-OAEP Example
 
@@ -97,6 +170,38 @@ let tag_params = ParamBuilder::new()?
 let mut enc = AeadEncryptCtx::new(&alg, &key, &nonce, Some(&tag_params))?;
 ```
 
+## Reading Exported Key Parameters
+
+After calling `Pkey::export()`, inspect the returned `Params<'static>` with
+the getter methods. The example reads the public exponent and modulus from an
+RSA key pair:
+
+```ignore
+use native_ossl::pkey::{KeygenCtx, Pkey, Private};
+use native_ossl::params::ParamBuilder;
+
+let mut ctx = KeygenCtx::new(c"RSA")?;
+let bits = ParamBuilder::new()?.push_uint(c"bits", 2048)?.build()?;
+ctx.set_params(&bits)?;
+let key: Pkey<Private> = ctx.generate()?;
+
+// Export all parameters (private + public material).
+let exported = key.export()?;
+
+// Check presence before reading.
+assert!(exported.has_param(c"e"));
+assert!(exported.has_param(c"n"));
+
+// get_bn returns big-endian bytes; allocates a Vec<u8>.
+let modulus  = exported.get_bn(c"n")?;
+let exponent = exported.get_bn(c"e")?;
+
+println!("RSA modulus  : {} bytes", modulus.len());
+println!("RSA exponent : {:?}", exponent);
+```
+
+For a full round-trip (export then re-import), see [Asymmetric Keys](pkey.md).
+
 ## Design Notes
 
 - **`ParamBuilder::new()` returns `Result`** — unlike typical builders, `OSSL_PARAM_BLD`
@@ -107,3 +212,8 @@ let mut enc = AeadEncryptCtx::new(&alg, &key, &nonce, Some(&tag_params))?;
   pointer to `OSSL_PARAM_BLD_to_param`.
 - **`OSSL_PARAM_END` is automatic** — `OSSL_PARAM_BLD_to_param` appends the terminator.
   Never add it manually.
+- **`push_bn` copies the BIGNUM** — `OSSL_PARAM_BLD_push_BN` copies the value into the
+  builder's internal storage, so the caller's byte slice is not retained after the call.
+- **`get_bn` allocates** — `OSSL_PARAM_get_BN` allocates a new `BIGNUM` internally;
+  `Params` then converts it to a `Vec<u8>` and frees the `BIGNUM`. For all other numeric
+  types, getters are copy-free scalar reads.

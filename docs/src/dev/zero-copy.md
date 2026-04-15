@@ -36,6 +36,8 @@ caller-provided memory with no intermediate allocation.
 | `X509::from_der(der)` | `d2i_X509` via local ptr | read from caller |
 | `Pkey::from_der(der)` | `d2i_*` via `MemBioBuf` | read from caller |
 | `KdfBuilder::derive(out)` | `EVP_KDF_derive` | write into caller |
+| `Params::get_octet_string(key)` | `OSSL_PARAM_get_octet_string_ptr` | borrow from `Params` |
+| `Params::get_utf8_string(key)` | `OSSL_PARAM_get_utf8_string_ptr` | borrow from `Params` |
 
 ## Tier 2 — Unavoidable Copies (in OpenSSL, not Rust)
 
@@ -51,8 +53,12 @@ be eliminated without bypassing OpenSSL's security model.
 | `HkdfBuilder::derive` | key/salt/info via `push_octet_slice` | KDF expands material internally |
 | `Pbkdf2Builder::derive` | password + salt | Iteration state |
 | `ScryptBuilder::derive` | password + salt + working memory | Large scratch space |
+| `SshkdfBuilder::derive` | key/xcghash/session-id via `push_octet_slice` | KDF builds internal state |
+| `KbkdfBuilder::derive` | key/label/context via `push_octet_slice` | KDF builds internal state |
 | `X509::from_der` / `from_pem` | `d2i_X509` builds an ASN.1 tree | OpenSSL's internal representation |
 | `Pkey::from_der` / `from_pem` | BIGNUM, EC point, etc. | Constant-time key management |
+| `Pkey::from_params` | all key fields | `EVP_PKEY_fromdata` copies into EVP_PKEY |
+| `Params::get_bn` | BIGNUM → `Vec<u8>` | `OSSL_PARAM_get_BN` allocates a BIGNUM; wrapper converts to bytes |
 
 ## Tier 3 — Allocating Convenience Variants
 
@@ -70,10 +76,17 @@ path always exists alongside them.
 | `Rand::bytes(n)` | `Rand::fill(buf)` | Dynamic size |
 | `X509::to_der()` | _(always allocates)_ | Length query required |
 | `Pkey::to_pem()` | _(always allocates)_ | Length query required |
+| `Pkey::export()` | `Pkey::get_params(&mut query)` | Full dump vs. targeted query |
+| `Params::get_bn(key)` | _(always allocates)_ | BIGNUM-to-bytes conversion unavoidable |
 
 > **`Signer::finish` always allocates** — the signature length varies by algorithm
 > (RSA-2048 produces 256 bytes; Ed25519 produces 64 bytes; ECDSA produces a
 > variable-length DER blob). The method queries the size, allocates, then writes.
+
+> **`Params::get_bn` always allocates** — `OSSL_PARAM_get_BN` allocates a new
+> `BIGNUM` internally. The wrapper converts it to a `Vec<u8>` and frees the
+> `BIGNUM`. Use `get_octet_string` for raw byte fields that do not need
+> BIGNUM semantics; that call is zero-copy.
 
 ## PEM I/O — `MemBio` and `MemBioBuf`
 
@@ -107,7 +120,7 @@ let pem = bio.into_vec()?;  // BIO_get_mem_data → Vec::from_slice
 The `bio.data()` method exposes the buffer as `&[u8]` without copying, for callers
 who only need to write the bytes directly (e.g. to a socket) before dropping the BIO.
 
-## `ParamBuilder` — Copy vs. Pointer
+## `ParamBuilder` — Copy vs. Pointer (Building)
 
 `OSSL_PARAM_BLD` has two families of push functions:
 
@@ -117,10 +130,32 @@ who only need to write the bytes directly (e.g. to a socket) before dropping the
 | `push_octet_ptr(key, val: &'a [u8])` | `push_octet_ptr` | No | `val` lifetime `'a` is guaranteed |
 | `push_utf8_string(key, val)` | `push_utf8_string` | **Yes** | Short runtime strings |
 | `push_utf8_ptr(key, val: &'static CStr)` | (copies in practice) | No intent | `'static` literals |
+| `push_bn(key, bigendian_bytes)` | `push_BN` via `BN_bin2bn` | **Yes** | BIGNUM fields; caller's bytes not retained |
 
-KDF builders hold `&'a [u8]` slices and pass them via `push_octet_ptr` at `derive()`
-time — zero-copy parameter assembly. Cipher and MAC key material is passed via
-`push_octet_slice` (copy) since OpenSSL immediately schedules the key.
+KDF builders hold `&'a [u8]` slices and pass them via `push_octet_slice` at `derive()`
+time — the copy is inside OpenSSL, not an extra Rust-side allocation. Cipher and MAC
+key material is also passed via `push_octet_slice` since OpenSSL immediately schedules
+the key.
+
+## `Params` — Zero-Copy vs. Allocating (Reading)
+
+When reading values out of a `Params` array, allocation behaviour depends on the type:
+
+| Getter | C function | Allocates? | Notes |
+|--------|-----------|-----------|-------|
+| `get_int` / `get_uint` / `get_size_t` / `get_i64` / `get_u64` | `OSSL_PARAM_get_*` | No | Scalar read into a local variable |
+| `get_octet_string` | `OSSL_PARAM_get_octet_string_ptr` | **No** | Returns `&[u8]` borrowing into the `Params` array |
+| `get_utf8_string` | `OSSL_PARAM_get_utf8_string_ptr` | **No** | Returns `&CStr` borrowing into the `Params` array |
+| `get_bn` | `OSSL_PARAM_get_BN` + `BN_bn2bin` | **Yes** — `Vec<u8>` | BIGNUM must be converted to bytes |
+
+`get_octet_string` and `get_utf8_string` use the `_ptr` variants of the OpenSSL
+getters, which return a pointer into the existing `OSSL_PARAM` storage rather than
+copying the data. The returned reference is tied to the lifetime of `&self`, so it
+cannot outlive the `Params` value.
+
+`get_bn` cannot be zero-copy because OpenSSL's `OSSL_PARAM_get_BN` allocates a new
+`BIGNUM` object internally. The `Bn` helper in `params.rs` converts this to a
+`Vec<u8>` and frees the `BIGNUM` before returning.
 
 ## DER Parsing — No Cursor Advancement
 

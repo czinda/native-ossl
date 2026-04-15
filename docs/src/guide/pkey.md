@@ -36,6 +36,10 @@ impl<T: HasParams> Pkey<T> {
     /// Export public key as DER (SubjectPublicKeyInfo).
     pub fn public_key_to_der(&self) -> Result<Vec<u8>, ErrorStack>
     where T: HasPublic;
+
+    /// Fill values into a pre-prepared mutable query array.
+    /// Wraps EVP_PKEY_get_params. Works for all key roles.
+    pub fn get_params(&self, params: &mut Params<'_>) -> Result<(), ErrorStack>;
 }
 ```
 
@@ -78,6 +82,75 @@ impl Pkey<Public> {
 ```
 
 Both `from_der` variants take `&[u8]` (not a cursor). The full slice is consumed.
+
+## Key Import and Export via `OSSL_PARAM`
+
+These methods load or dump raw key material through `OSSL_PARAM` arrays. They
+are the basis for interoperability with external key stores, HSMs, and protocol
+implementations that work with raw key components (e.g. RSA modulus/exponent,
+EC coordinates, raw Ed25519 seed bytes).
+
+### Import
+
+```rust
+impl Pkey<Private> {
+    /// Import a private key pair from an OSSL_PARAM array.
+    ///
+    /// Wraps EVP_PKEY_fromdata with KEYPAIR selection.
+    /// Pass ctx = None to use the global default library context.
+    pub fn from_params(
+        ctx: Option<&Arc<LibCtx>>,
+        pkey_type: &CStr,
+        params: &Params<'_>,
+    ) -> Result<Self, ErrorStack>;
+}
+
+impl Pkey<Public> {
+    /// Import a public key from an OSSL_PARAM array.
+    ///
+    /// Wraps EVP_PKEY_fromdata with PUBLIC_KEY selection.
+    pub fn from_params(
+        ctx: Option<&Arc<LibCtx>>,
+        pkey_type: &CStr,
+        params: &Params<'_>,
+    ) -> Result<Self, ErrorStack>;
+}
+```
+
+### Export
+
+```rust
+impl Pkey<Private> {
+    /// Export all key parameters (private + public) as an owned OSSL_PARAM array.
+    ///
+    /// Wraps EVP_PKEY_todata with KEYPAIR selection.
+    /// The returned Params<'static> is owned by the caller.
+    pub fn export(&self) -> Result<Params<'static>, ErrorStack>;
+}
+
+impl Pkey<Public> {
+    /// Export the public key parameters as an owned OSSL_PARAM array.
+    ///
+    /// Wraps EVP_PKEY_todata with PUBLIC_KEY selection.
+    pub fn export(&self) -> Result<Params<'static>, ErrorStack>;
+}
+```
+
+### Targeted Parameter Query
+
+```rust
+impl<T: HasParams> Pkey<T> {
+    /// Fill values into a pre-prepared mutable query array.
+    ///
+    /// Wraps EVP_PKEY_get_params. The array must already contain the parameter
+    /// names of interest (built via ParamBuilder); OpenSSL writes the values
+    /// in place.
+    pub fn get_params(&self, params: &mut Params<'_>) -> Result<(), ErrorStack>;
+}
+```
+
+`get_params` is more efficient than `export` when only a subset of parameters
+is needed, because OpenSSL only copies the requested fields.
 
 ## Key Generation
 
@@ -318,6 +391,63 @@ plaintext.truncate(m);
 assert_eq!(&plaintext, b"secret");
 ```
 
+### OSSL_PARAM Round-Trip: Generate → Export → Import
+
+Export a generated EC P-256 key pair to raw parameters and re-import it as a
+fresh `Pkey<Private>`. The public components of both keys must match.
+
+```ignore
+use native_ossl::pkey::{KeygenCtx, Pkey, Private, Public};
+use native_ossl::params::ParamBuilder;
+
+// 1. Generate a P-256 key pair.
+let mut ctx = KeygenCtx::new(c"EC")?;
+let curve = ParamBuilder::new()?
+    .push_utf8_string(c"group", c"P-256")?
+    .build()?;
+ctx.set_params(&curve)?;
+let original: Pkey<Private> = ctx.generate()?;
+
+// 2. Export all key material (private + public) to a Params array.
+let exported = original.export()?;
+
+// 3. Inspect individual parameters.
+//    get_bn allocates a Vec<u8> of big-endian bytes.
+if exported.has_param(c"priv") {
+    let priv_bytes = exported.get_bn(c"priv")?;
+    println!("private scalar: {} bytes", priv_bytes.len());
+}
+
+// 4. Re-import as a new private key.
+let recovered = Pkey::<Private>::from_params(None, c"EC", &exported)?;
+assert!(recovered.is_a(c"EC"));
+
+// 5. Verify that the public components match.
+let pub_original  = Pkey::<Public>::from(original.clone());
+let pub_recovered = Pkey::<Public>::from(recovered);
+assert!(pub_original.public_eq(&pub_recovered));
+```
+
+### Targeted Parameter Query with `get_params`
+
+Fetch only the RSA public exponent without exporting the full key:
+
+```ignore
+use native_ossl::params::ParamBuilder;
+
+// Build a query array with a placeholder for the "e" parameter.
+// The zero-length octet slice signals to OpenSSL that this is a query slot.
+let mut query = ParamBuilder::new()?
+    .push_octet_slice(c"e", &[])?
+    .build()?;
+
+key.get_params(&mut query)?;
+
+// get_bn allocates a Vec<u8> of the BIGNUM value.
+let e_bytes = query.get_bn(c"e")?;
+println!("public exponent: {:?}", e_bytes);
+```
+
 ### ML-KEM-768 (Post-Quantum KEM)
 
 ```rust
@@ -351,3 +481,13 @@ assert_eq!(shared, result.shared_secret);
   copying. The whole slice is consumed; there is no cursor-advancement API.
 - **`from_pem_in` is only on `Pkey<Private>`** — `PEM_read_bio_PUBKEY_ex` does not
   exist in OpenSSL 3.5. Use `from_pem` for public keys.
+- **`from_params` selection** — `Pkey<Private>::from_params` uses `KEYPAIR` selection
+  (both private and public material required); `Pkey<Public>::from_params` uses
+  `PUBLIC_KEY` selection. Passing private-key parameters to `Pkey<Public>::from_params`
+  is safe — OpenSSL ignores the private fields.
+- **`export` returns `Params<'static>`** — the array is allocated by OpenSSL and owned
+  entirely by the returned `Params` value. There are no lifetime constraints from the
+  source key; the `Pkey` may be dropped before the exported `Params`.
+- **`get_params` vs. `export`** — use `get_params` when you need only a subset of fields
+  (more efficient); use `export` when you need a complete dump or plan to pass the
+  `Params` array to `from_params`.

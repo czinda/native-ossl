@@ -187,6 +187,8 @@ fn drain_x509_stack(stack: *mut sys::stack_st_X509) -> Vec<crate::x509::X509> {
     let n = usize::try_from(n).unwrap_or(0);
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
+        // i < n, and n came from sk_num() which returns i32, so i fits.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
         let raw = unsafe { sys::OPENSSL_sk_value(stack.cast::<sys::OPENSSL_STACK>(), i as i32) };
         if !raw.is_null() {
             // Transfer ownership — no up_ref; each element is owned by the stack.

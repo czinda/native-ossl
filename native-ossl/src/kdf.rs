@@ -385,6 +385,286 @@ impl<'a> ScryptBuilder<'a> {
     }
 }
 
+// ── SSH-KDF ───────────────────────────────────────────────────────────────────
+
+/// Purpose codes for SSH key derivation (RFC 4253 §7.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SshkdfKeyType {
+    /// Initial IV, client to server.
+    InitialIvClientToServer,
+    /// Initial IV, server to client.
+    InitialIvServerToClient,
+    /// Encryption key, client to server.
+    EncryptionKeyClientToServer,
+    /// Encryption key, server to client.
+    EncryptionKeyServerToClient,
+    /// Integrity key, client to server.
+    IntegrityKeyClientToServer,
+    /// Integrity key, server to client.
+    IntegrityKeyServerToClient,
+}
+
+impl SshkdfKeyType {
+    fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::InitialIvClientToServer     => c"A",
+            Self::InitialIvServerToClient     => c"B",
+            Self::EncryptionKeyClientToServer => c"C",
+            Self::EncryptionKeyServerToClient => c"D",
+            Self::IntegrityKeyClientToServer  => c"E",
+            Self::IntegrityKeyServerToClient  => c"F",
+        }
+    }
+}
+
+/// SSH key-derivation builder (RFC 4253 §7.2).
+///
+/// ```ignore
+/// let iv = SshkdfBuilder::new(&sha256, &shared_secret, &exchange_hash, &session_id,
+///                             SshkdfKeyType::InitialIvClientToServer)
+///     .derive_to_vec(16)?;
+/// ```
+pub struct SshkdfBuilder<'a> {
+    digest: &'a crate::digest::DigestAlg,
+    key: &'a [u8],
+    xcghash: &'a [u8],
+    session_id: &'a [u8],
+    key_type: SshkdfKeyType,
+}
+
+impl<'a> SshkdfBuilder<'a> {
+    /// Create an SSH-KDF builder.
+    ///
+    /// - `digest` — hash algorithm (e.g. SHA-256).
+    /// - `key` — the shared secret `K` from the Diffie-Hellman exchange.
+    /// - `xcghash` — exchange hash `H`.
+    /// - `session_id` — the session identifier (= first `H` for the session).
+    /// - `key_type` — which key/IV component to derive (A–F).
+    #[must_use]
+    pub fn new(
+        digest: &'a crate::digest::DigestAlg,
+        key: &'a [u8],
+        xcghash: &'a [u8],
+        session_id: &'a [u8],
+        key_type: SshkdfKeyType,
+    ) -> Self {
+        SshkdfBuilder { digest, key, xcghash, session_id, key_type }
+    }
+
+    /// Derive key material, writing into `out`.
+    ///
+    /// # Errors
+    pub fn derive(self, out: &mut [u8]) -> Result<(), ErrorStack> {
+        let name_ptr = unsafe { sys::OBJ_nid2sn(self.digest.nid()) };
+        if name_ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let name = unsafe { CStr::from_ptr(name_ptr) };
+
+        let params = crate::params::ParamBuilder::new()?
+            .push_utf8_string(c"digest", name)?
+            .push_octet_slice(c"key", self.key)?
+            .push_octet_slice(c"xcghash", self.xcghash)?
+            .push_octet_slice(c"session-id", self.session_id)?
+            .push_utf8_string(c"type", self.key_type.as_cstr())?
+            .build()?;
+
+        let alg = KdfAlg::fetch(c"SSHKDF")?;
+        KdfCtx::new(&alg)?.derive(out, &params)
+    }
+
+    /// Derive `len` bytes, returning them in a freshly allocated `Vec<u8>`.
+    ///
+    /// # Errors
+    pub fn derive_to_vec(self, len: usize) -> Result<Vec<u8>, ErrorStack> {
+        let mut out = vec![0u8; len];
+        self.derive(&mut out)?;
+        Ok(out)
+    }
+}
+
+// ── KBKDF ─────────────────────────────────────────────────────────────────────
+
+/// KBKDF derivation mode (SP 800-108).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KbkdfMode {
+    /// Counter mode — a counter is appended to each PRF input block.
+    Counter,
+    /// Feedback mode — the previous PRF output is fed into the next block.
+    Feedback,
+}
+
+impl KbkdfMode {
+    fn as_cstr(self) -> &'static CStr {
+        match self {
+            KbkdfMode::Counter  => c"counter",
+            KbkdfMode::Feedback => c"feedback",
+        }
+    }
+}
+
+/// Counter field length (in bits) for KBKDF counter mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KbkdfCounterLen {
+    /// 8-bit counter.
+    Bits8  = 8,
+    /// 16-bit counter.
+    Bits16 = 16,
+    /// 24-bit counter.
+    Bits24 = 24,
+    /// 32-bit counter (default).
+    Bits32 = 32,
+}
+
+impl Default for KbkdfCounterLen {
+    fn default() -> Self { KbkdfCounterLen::Bits32 }
+}
+
+/// KBKDF key-derivation builder (NIST SP 800-108).
+///
+/// Supports both HMAC-based and CMAC-based PRFs.
+///
+/// ```ignore
+/// let key = KbkdfBuilder::new(KbkdfMode::Counter, &hmac_alg, &master_key)
+///     .digest(&sha256)
+///     .label(b"my label")
+///     .context(b"my context")
+///     .derive_to_vec(32)?;
+/// ```
+pub struct KbkdfBuilder<'a> {
+    mode: KbkdfMode,
+    mac: &'a crate::mac::MacAlg,
+    digest: Option<&'a crate::digest::DigestAlg>,
+    key: &'a [u8],
+    label: Option<&'a [u8]>,
+    context: Option<&'a [u8]>,
+    /// Feedback mode only: IV / salt fed into the first PRF block.
+    salt: Option<&'a [u8]>,
+    counter_len: KbkdfCounterLen,
+    use_l: Option<bool>,
+    use_separator: Option<bool>,
+}
+
+impl<'a> KbkdfBuilder<'a> {
+    /// Create a KBKDF builder.
+    ///
+    /// - `mode` — counter or feedback.
+    /// - `mac` — MAC algorithm (HMAC or CMAC).
+    /// - `key` — the key derivation key (KDK).
+    #[must_use]
+    pub fn new(mode: KbkdfMode, mac: &'a crate::mac::MacAlg, key: &'a [u8]) -> Self {
+        KbkdfBuilder {
+            mode,
+            mac,
+            digest: None,
+            key,
+            label: None,
+            context: None,
+            salt: None,
+            counter_len: KbkdfCounterLen::default(),
+            use_l: None,
+            use_separator: None,
+        }
+    }
+
+    /// Set the hash digest for HMAC-based derivation.
+    #[must_use]
+    pub fn digest(mut self, digest: &'a crate::digest::DigestAlg) -> Self {
+        self.digest = Some(digest);
+        self
+    }
+
+    /// Set the label (identifies the purpose of the derived key).
+    #[must_use]
+    pub fn label(mut self, label: &'a [u8]) -> Self {
+        self.label = Some(label);
+        self
+    }
+
+    /// Set the context (caller-specific data bound into the derivation).
+    #[must_use]
+    pub fn context(mut self, context: &'a [u8]) -> Self {
+        self.context = Some(context);
+        self
+    }
+
+    /// Set the salt / feedback IV (feedback mode only).
+    #[must_use]
+    pub fn salt(mut self, salt: &'a [u8]) -> Self {
+        self.salt = Some(salt);
+        self
+    }
+
+    /// Override the counter field length (default: 32 bits).
+    #[must_use]
+    pub fn counter_len(mut self, len: KbkdfCounterLen) -> Self {
+        self.counter_len = len;
+        self
+    }
+
+    /// Control whether the length field `L` is included (default: true).
+    #[must_use]
+    pub fn use_l(mut self, enabled: bool) -> Self {
+        self.use_l = Some(enabled);
+        self
+    }
+
+    /// Control whether the zero-byte separator is included (default: true).
+    #[must_use]
+    pub fn use_separator(mut self, enabled: bool) -> Self {
+        self.use_separator = Some(enabled);
+        self
+    }
+
+    /// Derive key material, writing into `out`.
+    ///
+    /// # Errors
+    pub fn derive(self, out: &mut [u8]) -> Result<(), ErrorStack> {
+        let mut builder = crate::params::ParamBuilder::new()?
+            .push_utf8_string(c"mode", self.mode.as_cstr())?
+            .push_utf8_string(c"mac", self.mac.name())?
+            .push_octet_slice(c"key", self.key)?
+            .push_uint(c"r", self.counter_len as u32)?;
+
+        if let Some(d) = self.digest {
+            let name_ptr = unsafe { sys::OBJ_nid2sn(d.nid()) };
+            if name_ptr.is_null() {
+                return Err(ErrorStack::drain());
+            }
+            let name = unsafe { CStr::from_ptr(name_ptr) };
+            builder = builder.push_utf8_string(c"digest", name)?;
+        }
+        if let Some(l) = self.label {
+            builder = builder.push_octet_slice(c"label", l)?;
+        }
+        if let Some(c) = self.context {
+            builder = builder.push_octet_slice(c"data", c)?;
+        }
+        if let Some(s) = self.salt {
+            builder = builder.push_octet_slice(c"salt", s)?;
+        }
+        if let Some(v) = self.use_l {
+            builder = builder.push_int(c"use-l", i32::from(v))?;
+        }
+        if let Some(v) = self.use_separator {
+            builder = builder.push_int(c"use-separator", i32::from(v))?;
+        }
+
+        let params = builder.build()?;
+        let alg = KdfAlg::fetch(c"KBKDF")?;
+        KdfCtx::new(&alg)?.derive(out, &params)
+    }
+
+    /// Derive `len` bytes, returning them in a freshly allocated `Vec<u8>`.
+    ///
+    /// # Errors
+    pub fn derive_to_vec(self, len: usize) -> Result<Vec<u8>, ErrorStack> {
+        let mut out = vec![0u8; len];
+        self.derive(&mut out)?;
+        Ok(out)
+    }
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]

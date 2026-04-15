@@ -385,9 +385,10 @@ impl<'a> ScryptBuilder<'a> {
     }
 }
 
-// ── SSH-KDF ───────────────────────────────────────────────────────────────────
+// ── SSH-KDF (OpenSSL 3.5+) ────────────────────────────────────────────────────
 
 /// Purpose codes for SSH key derivation (RFC 4253 §7.2).
+#[cfg(ossl350)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SshkdfKeyType {
     /// Initial IV, client to server.
@@ -404,6 +405,7 @@ pub enum SshkdfKeyType {
     IntegrityKeyServerToClient,
 }
 
+#[cfg(ossl350)]
 impl SshkdfKeyType {
     fn as_cstr(self) -> &'static CStr {
         match self {
@@ -424,6 +426,7 @@ impl SshkdfKeyType {
 ///                             SshkdfKeyType::InitialIvClientToServer)
 ///     .derive_to_vec(16)?;
 /// ```
+#[cfg(ossl350)]
 pub struct SshkdfBuilder<'a> {
     digest: &'a crate::digest::DigestAlg,
     key: &'a [u8],
@@ -432,6 +435,7 @@ pub struct SshkdfBuilder<'a> {
     key_type: SshkdfKeyType,
 }
 
+#[cfg(ossl350)]
 impl<'a> SshkdfBuilder<'a> {
     /// Create an SSH-KDF builder.
     ///
@@ -483,9 +487,10 @@ impl<'a> SshkdfBuilder<'a> {
     }
 }
 
-// ── KBKDF ─────────────────────────────────────────────────────────────────────
+// ── KBKDF (OpenSSL 3.5+) ─────────────────────────────────────────────────────
 
 /// KBKDF derivation mode (SP 800-108).
+#[cfg(ossl350)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KbkdfMode {
     /// Counter mode — a counter is appended to each PRF input block.
@@ -494,6 +499,7 @@ pub enum KbkdfMode {
     Feedback,
 }
 
+#[cfg(ossl350)]
 impl KbkdfMode {
     fn as_cstr(self) -> &'static CStr {
         match self {
@@ -504,6 +510,7 @@ impl KbkdfMode {
 }
 
 /// Counter field length (in bits) for KBKDF counter mode.
+#[cfg(ossl350)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KbkdfCounterLen {
     /// 8-bit counter.
@@ -516,6 +523,7 @@ pub enum KbkdfCounterLen {
     Bits32 = 32,
 }
 
+#[cfg(ossl350)]
 impl Default for KbkdfCounterLen {
     fn default() -> Self { KbkdfCounterLen::Bits32 }
 }
@@ -531,6 +539,7 @@ impl Default for KbkdfCounterLen {
 ///     .context(b"my context")
 ///     .derive_to_vec(32)?;
 /// ```
+#[cfg(ossl350)]
 pub struct KbkdfBuilder<'a> {
     mode: KbkdfMode,
     mac: &'a crate::mac::MacAlg,
@@ -545,6 +554,7 @@ pub struct KbkdfBuilder<'a> {
     use_separator: Option<bool>,
 }
 
+#[cfg(ossl350)]
 impl<'a> KbkdfBuilder<'a> {
     /// Create a KBKDF builder.
     ///

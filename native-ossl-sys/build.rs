@@ -9,21 +9,62 @@ struct OsslCallbacks;
 impl ParseCallbacks for OsslCallbacks {
     fn int_macro(&self, name: &str, value: i64) -> Option<IntKind> {
         if name == "OPENSSL_VERSION_NUMBER" {
-            // 3.5.0 = 0x3050_0000
+            // 3.0.7 = 0x3000_0070
             assert!(
-                value >= 0x3050_0000,
-                "native-ossl requires OpenSSL >= 3.5.0; \
+                value >= 0x3000_0070,
+                "native-ossl requires OpenSSL >= 3.0.7; \
                  found OPENSSL_VERSION_NUMBER = {value:#010x}"
             );
-            // Emit version-gating cfg flags for API additions in later major releases.
+            // ossl307 is always true at our 3.0.7 minimum floor.
+            println!("cargo::rustc-cfg=ossl307");
+            println!("cargo::metadata=OSSL307=1");
+            // 3.2.0 = 0x3020_0000 — EVP_PKEY_sign_message_*, encapsulate/decapsulate,
+            //                        RAND_get0_public/private
+            if value >= 0x3020_0000 {
+                println!("cargo::rustc-cfg=ossl320");
+                println!("cargo::metadata=OSSL320=1");
+            }
+            // 3.5.0 = 0x3050_0000 — EVP_KDF_* SSH/KBKDF builders
+            if value >= 0x3050_0000 {
+                println!("cargo::rustc-cfg=ossl350");
+                println!("cargo::metadata=OSSL350=1");
+            }
             // 4.0.0 = 0x4000_0000 — EVP_MD_CTX_serialize/deserialize
             if value >= 0x4000_0000 {
                 println!("cargo::rustc-cfg=ossl400");
-                // Propagate to dependents via DEP_SSL_OSSL400 env var.
                 println!("cargo::metadata=OSSL400=1");
             }
         }
         None
+    }
+
+    // Detect algorithm-presence string macros from <openssl/core_names.h>.
+    // These are defined as string constants when the corresponding algorithm
+    // family is compiled into the installed OpenSSL.
+    fn str_macro(&self, name: &str, _value: &[u8]) {
+        match name {
+            "OSSL_PKEY_PARAM_SLH_DSA_SEED" => {
+                println!("cargo::rustc-cfg=ossl_slhdsa");
+                println!("cargo::metadata=OSSL_SLHDSA=1");
+            }
+            "OSSL_PKEY_PARAM_ML_DSA_SEED" => {
+                println!("cargo::rustc-cfg=ossl_mldsa");
+                println!("cargo::metadata=OSSL_MLDSA=1");
+            }
+            "OSSL_PKEY_PARAM_ML_KEM_SEED" => {
+                println!("cargo::rustc-cfg=ossl_mlkem");
+                println!("cargo::metadata=OSSL_MLKEM=1");
+            }
+            _ => {}
+        }
+    }
+
+    // Detect function-like macros.
+    fn func_macro(&self, name: &str, _value: &[&[u8]]) {
+        if name == "OSSL_PARAM_clear_free" {
+            println!("cargo::rustc-cfg=param_clear_free");
+            println!("cargo::metadata=PARAM_CLEAR_FREE=1");
+        }
     }
 }
 
@@ -660,9 +701,9 @@ fn build_fips_bindings(lib: &pkg_config::Library, out_dir: &PathBuf) {
 
 fn main() {
     let lib = pkg_config::Config::new()
-        .atleast_version("3.5.0")
+        .atleast_version("3.0.7")
         .probe("openssl")
-        .expect("openssl >= 3.5.0 not found via pkg-config");
+        .expect("openssl >= 3.0.7 not found via pkg-config");
 
     for path in &lib.include_paths {
         println!("cargo:include={}", path.display());
@@ -670,8 +711,8 @@ fn main() {
     println!("cargo:rustc-link-lib=ssl");
     println!("cargo:rustc-link-lib=crypto");
     println!("cargo:rerun-if-changed=build.rs");
-    // Declare the cfg flags emitted by int_macro so rustc doesn't warn on them.
-    println!("cargo::rustc-check-cfg=cfg(ossl400)");
+    // Declare all cfg flags emitted by OsslCallbacks so rustc doesn't warn on them.
+    println!("cargo::rustc-check-cfg=cfg(ossl307,ossl320,ossl350,ossl400,ossl_slhdsa,ossl_mldsa,ossl_mlkem,param_clear_free)");
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR not set"));
 

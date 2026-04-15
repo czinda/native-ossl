@@ -316,9 +316,12 @@ impl RandCtx {
     /// Pass `Some(global.as_rand_ctx())` as the `parent` argument to
     /// [`RandCtx::new`] to chain a child DRBG off the global instance.
     ///
+    /// Requires OpenSSL 3.2+.
+    ///
     /// # Errors
     ///
     /// Returns `Err` if the global DRBG is not yet initialised.
+    #[cfg(ossl320)]
     pub fn public() -> Result<GlobalRandCtx, crate::error::ErrorStack> {
         let ptr = unsafe { sys::RAND_get0_public(std::ptr::null_mut()) };
         if ptr.is_null() {
@@ -331,7 +334,10 @@ impl RandCtx {
     ///
     /// Same semantics as [`RandCtx::public`].
     ///
+    /// Requires OpenSSL 3.2+.
+    ///
     /// # Errors
+    #[cfg(ossl320)]
     pub fn private_global() -> Result<GlobalRandCtx, crate::error::ErrorStack> {
         let ptr = unsafe { sys::RAND_get0_private(std::ptr::null_mut()) };
         if ptr.is_null() {
@@ -341,7 +347,7 @@ impl RandCtx {
     }
 }
 
-// ── GlobalRandCtx ─────────────────────────────────────────────────────────────
+// ── GlobalRandCtx (OpenSSL 3.2+) ─────────────────────────────────────────────
 
 /// A borrowed handle to one of the process-wide global DRBGs.
 ///
@@ -351,12 +357,15 @@ impl RandCtx {
 /// OpenSSL runtime and must not be freed through this handle.  Implements
 /// `Deref<Target = RandCtx>` so all read-only `RandCtx` operations are available,
 /// and `as_rand_ctx()` provides a `&RandCtx` to pass as a parent to [`RandCtx::new`].
+#[cfg(ossl320)]
 pub struct GlobalRandCtx(std::mem::ManuallyDrop<RandCtx>);
 
 // SAFETY: the underlying EVP_RAND_CTX* is the global DRBG; it is safe to move
 // this handle to another thread.
+#[cfg(ossl320)]
 unsafe impl Send for GlobalRandCtx {}
 
+#[cfg(ossl320)]
 impl std::ops::Deref for GlobalRandCtx {
     type Target = RandCtx;
     fn deref(&self) -> &RandCtx {
@@ -364,6 +373,7 @@ impl std::ops::Deref for GlobalRandCtx {
     }
 }
 
+#[cfg(ossl320)]
 impl GlobalRandCtx {
     /// Borrow as `&RandCtx` for use as the `parent` argument in [`RandCtx::new`].
     pub fn as_rand_ctx(&self) -> &RandCtx {

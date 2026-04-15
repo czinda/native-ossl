@@ -181,7 +181,7 @@ impl Pkey<Private> {
     /// implementation.  The pointer is valid for the lifetime of `self`.
     ///
     /// Only available with the `fips-provider` cargo feature.  Intended for
-    /// use inside a FIPS provider when invoking `EVP_SIGNATURE` vtable functions
+    /// use inside a FIPS provider when invoking EVP_SIGNATURE vtable functions
     /// that require `void *provkey` (= `keydata`).
     ///
     /// # Safety
@@ -972,9 +972,10 @@ impl Drop for PkeyDecryptCtx {
     }
 }
 
-// ── EncapCtx / DecapCtx — KEM ────────────────────────────────────────────────
+// ── EncapCtx / DecapCtx — KEM (OpenSSL 3.2+) ────────────────────────────────
 
 /// KEM encapsulation output.
+#[cfg(ossl320)]
 pub struct EncapResult {
     /// Wrapped key (encoded shared secret).
     pub wrapped_key: Vec<u8>,
@@ -983,10 +984,12 @@ pub struct EncapResult {
 }
 
 /// KEM encapsulation context (recipient's public key).
+#[cfg(ossl320)]
 pub struct EncapCtx {
     ptr: *mut sys::EVP_PKEY_CTX,
 }
 
+#[cfg(ossl320)]
 impl EncapCtx {
     /// Create a KEM encapsulation context from the recipient's public key.
     ///
@@ -1039,6 +1042,7 @@ impl EncapCtx {
     }
 }
 
+#[cfg(ossl320)]
 impl Drop for EncapCtx {
     fn drop(&mut self) {
         unsafe { sys::EVP_PKEY_CTX_free(self.ptr) };
@@ -1046,10 +1050,12 @@ impl Drop for EncapCtx {
 }
 
 /// KEM decapsulation context (recipient's private key).
+#[cfg(ossl320)]
 pub struct DecapCtx {
     ptr: *mut sys::EVP_PKEY_CTX,
 }
 
+#[cfg(ossl320)]
 impl DecapCtx {
     /// Create a KEM decapsulation context from the recipient's private key.
     ///
@@ -1099,6 +1105,7 @@ impl DecapCtx {
     }
 }
 
+#[cfg(ossl320)]
 impl Drop for DecapCtx {
     fn drop(&mut self) {
         unsafe { sys::EVP_PKEY_CTX_free(self.ptr) };
@@ -1275,23 +1282,25 @@ impl Drop for RawVerifier {
     }
 }
 
-// ── SigAlg — EVP_SIGNATURE algorithm descriptor ──────────────────────────────
+// ── SigAlg — EVP_SIGNATURE algorithm descriptor (OpenSSL 3.2+) ──────────────
 
 /// Algorithm descriptor for `EVP_SIGNATURE` (OpenSSL 3.2+).
 ///
 /// Mirrors `DigestAlg` / `CipherAlg` / `MacAlg` in naming and lifecycle.
 /// Used with [`MessageSigner`] and [`MessageVerifier`] for algorithms such
 /// as ML-DSA, SLH-DSA, and Ed25519/Ed448 with context strings.
-///
-/// Available at our 3.5 minimum floor — no cfg gate needed.
+#[cfg(ossl320)]
 pub struct SigAlg {
     ptr: *mut sys::EVP_SIGNATURE,
 }
 
 // SAFETY: EVP_SIGNATURE is reference-counted.
+#[cfg(ossl320)]
 unsafe impl Send for SigAlg {}
+#[cfg(ossl320)]
 unsafe impl Sync for SigAlg {}
 
+#[cfg(ossl320)]
 impl SigAlg {
     /// Fetch an `EVP_SIGNATURE` by name from the default library context.
     ///
@@ -1328,6 +1337,7 @@ impl SigAlg {
     }
 }
 
+#[cfg(ossl320)]
 impl Clone for SigAlg {
     fn clone(&self) -> Self {
         unsafe { sys::EVP_SIGNATURE_up_ref(self.ptr) };
@@ -1335,13 +1345,14 @@ impl Clone for SigAlg {
     }
 }
 
+#[cfg(ossl320)]
 impl Drop for SigAlg {
     fn drop(&mut self) {
         unsafe { sys::EVP_SIGNATURE_free(self.ptr) };
     }
 }
 
-// ── MessageSigner — EVP_PKEY_sign_message_* streaming sign ───────────────────
+// ── MessageSigner — EVP_PKEY_sign_message_* streaming sign (OpenSSL 3.2+) ────
 
 /// Stateful signing context using `EVP_PKEY_sign_message_*` (OpenSSL 3.2+).
 ///
@@ -1353,12 +1364,15 @@ impl Drop for SigAlg {
 /// streaming — check with [`supports_streaming`](Self::supports_streaming)),
 /// then [`finish`](Self::finish) to produce the signature.  For algorithms
 /// that only support one-shot operation, use [`sign_oneshot`](Self::sign_oneshot).
+#[cfg(ossl320)]
 pub struct MessageSigner {
     ctx: *mut sys::EVP_PKEY_CTX,
 }
 
+#[cfg(ossl320)]
 unsafe impl Send for MessageSigner {}
 
+#[cfg(ossl320)]
 impl MessageSigner {
     /// Create and initialise a message-sign context.
     ///
@@ -1489,13 +1503,14 @@ impl MessageSigner {
     }
 }
 
+#[cfg(ossl320)]
 impl Drop for MessageSigner {
     fn drop(&mut self) {
         unsafe { sys::EVP_PKEY_CTX_free(self.ctx) };
     }
 }
 
-// ── MessageVerifier — EVP_PKEY_verify_message_* streaming verify ─────────────
+// ── MessageVerifier — EVP_PKEY_verify_message_* streaming verify (OpenSSL 3.2+)
 
 /// Stateful verification context using `EVP_PKEY_verify_message_*` (OpenSSL 3.2+).
 ///
@@ -1504,12 +1519,15 @@ impl Drop for MessageSigner {
 /// For streaming mode: call [`set_signature`](Self::set_signature), then
 /// [`update`](Self::update) zero or more times, then [`finish`](Self::finish).
 /// For one-shot: call [`verify_oneshot`](Self::verify_oneshot).
+#[cfg(ossl320)]
 pub struct MessageVerifier {
     ctx: *mut sys::EVP_PKEY_CTX,
 }
 
+#[cfg(ossl320)]
 unsafe impl Send for MessageVerifier {}
 
+#[cfg(ossl320)]
 impl MessageVerifier {
     /// Create and initialise a message-verify context.
     ///
@@ -1618,6 +1636,7 @@ impl MessageVerifier {
     }
 }
 
+#[cfg(ossl320)]
 impl Drop for MessageVerifier {
     fn drop(&mut self) {
         unsafe { sys::EVP_PKEY_CTX_free(self.ctx) };
@@ -1760,6 +1779,7 @@ mod tests {
     /// provider implements only the one-shot EVP_DigestSign path, not
     /// OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_FINAL.  Actual ML-DSA signing is
     /// done via Signer (DigestSign with NULL digest).
+    #[cfg(ossl320)]
     #[test]
     fn sig_alg_fetch_clone_drop() {
         let alg = SigAlg::fetch(c"ML-DSA-44", None).unwrap();
@@ -1772,6 +1792,7 @@ mod tests {
     ///
     /// Ed25519 supports EVP_PKEY_sign_message_init.  The streaming probe
     /// uses ERR_set_mark / ERR_pop_to_mark so it cannot leave error state.
+    #[cfg(ossl320)]
     #[test]
     fn message_signer_construction_and_streaming_probe() {
         let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
@@ -1787,6 +1808,7 @@ mod tests {
     }
 
     /// MessageVerifier construction for Ed25519.
+    #[cfg(ossl320)]
     #[test]
     fn message_verifier_construction() {
         let mut kgen = KeygenCtx::new(c"ED25519").unwrap();

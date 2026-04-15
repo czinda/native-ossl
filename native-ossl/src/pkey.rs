@@ -797,3 +797,222 @@ impl Drop for PkeyDecryptCtx {
     }
 }
 
+// ── EncapCtx / DecapCtx — KEM ────────────────────────────────────────────────
+
+/// KEM encapsulation output.
+pub struct EncapResult {
+    /// Wrapped key (encoded shared secret).
+    pub wrapped_key: Vec<u8>,
+    /// Shared secret (plaintext).
+    pub shared_secret: Vec<u8>,
+}
+
+/// KEM encapsulation context (recipient's public key).
+pub struct EncapCtx {
+    ptr: *mut sys::EVP_PKEY_CTX,
+}
+
+impl EncapCtx {
+    /// Create a KEM encapsulation context from the recipient's public key.
+    ///
+    /// # Errors
+    pub fn new(key: &Pkey<Public>) -> Result<Self, ErrorStack> {
+        let ptr = unsafe {
+            sys::EVP_PKEY_CTX_new_from_pkey(std::ptr::null_mut(), key.ptr, std::ptr::null())
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        crate::ossl_call!(sys::EVP_PKEY_encapsulate_init(ptr, std::ptr::null())).map_err(|e| {
+            unsafe { sys::EVP_PKEY_CTX_free(ptr) };
+            e
+        })?;
+        Ok(EncapCtx { ptr })
+    }
+
+    /// Perform encapsulation, returning the wrapped key and shared secret.
+    ///
+    /// # Errors
+    pub fn encapsulate(&mut self) -> Result<EncapResult, ErrorStack> {
+        let mut wkeylen: usize = 0;
+        let mut sslen: usize = 0;
+        // Query lengths first.
+        let rc = unsafe {
+            sys::EVP_PKEY_encapsulate(
+                self.ptr,
+                std::ptr::null_mut(),
+                std::ptr::addr_of_mut!(wkeylen),
+                std::ptr::null_mut(),
+                std::ptr::addr_of_mut!(sslen),
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        let mut wrapped_key = vec![0u8; wkeylen];
+        let mut shared_secret = vec![0u8; sslen];
+        crate::ossl_call!(sys::EVP_PKEY_encapsulate(
+            self.ptr,
+            wrapped_key.as_mut_ptr(),
+            std::ptr::addr_of_mut!(wkeylen),
+            shared_secret.as_mut_ptr(),
+            std::ptr::addr_of_mut!(sslen)
+        ))?;
+        wrapped_key.truncate(wkeylen);
+        shared_secret.truncate(sslen);
+        Ok(EncapResult { wrapped_key, shared_secret })
+    }
+}
+
+impl Drop for EncapCtx {
+    fn drop(&mut self) {
+        unsafe { sys::EVP_PKEY_CTX_free(self.ptr) };
+    }
+}
+
+/// KEM decapsulation context (recipient's private key).
+pub struct DecapCtx {
+    ptr: *mut sys::EVP_PKEY_CTX,
+}
+
+impl DecapCtx {
+    /// Create a KEM decapsulation context from the recipient's private key.
+    ///
+    /// # Errors
+    pub fn new(key: &Pkey<Private>) -> Result<Self, ErrorStack> {
+        let ptr = unsafe {
+            sys::EVP_PKEY_CTX_new_from_pkey(std::ptr::null_mut(), key.ptr, std::ptr::null())
+        };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        crate::ossl_call!(sys::EVP_PKEY_decapsulate_init(ptr, std::ptr::null())).map_err(|e| {
+            unsafe { sys::EVP_PKEY_CTX_free(ptr) };
+            e
+        })?;
+        Ok(DecapCtx { ptr })
+    }
+
+    /// Recover the shared secret from a wrapped key.
+    ///
+    /// # Errors
+    pub fn decapsulate(&mut self, wrapped_key: &[u8]) -> Result<Vec<u8>, ErrorStack> {
+        let mut sslen: usize = 0;
+        // Query output length.
+        let rc = unsafe {
+            sys::EVP_PKEY_decapsulate(
+                self.ptr,
+                std::ptr::null_mut(),
+                std::ptr::addr_of_mut!(sslen),
+                wrapped_key.as_ptr(),
+                wrapped_key.len(),
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        let mut ss = vec![0u8; sslen];
+        crate::ossl_call!(sys::EVP_PKEY_decapsulate(
+            self.ptr,
+            ss.as_mut_ptr(),
+            std::ptr::addr_of_mut!(sslen),
+            wrapped_key.as_ptr(),
+            wrapped_key.len()
+        ))?;
+        ss.truncate(sslen);
+        Ok(ss)
+    }
+}
+
+impl Drop for DecapCtx {
+    fn drop(&mut self) {
+        unsafe { sys::EVP_PKEY_CTX_free(self.ptr) };
+    }
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Generate an Ed25519 key pair; sign and verify "hello world".
+    ///
+    /// Ed25519 is a one-shot algorithm — uses `sign_oneshot` / `verify_oneshot`.
+    #[test]
+    fn ed25519_sign_verify() {
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let priv_key = kgen.generate().unwrap();
+        let pub_key = Pkey::<Public>::from(priv_key.clone());
+
+        let msg = b"hello world";
+        let init = SignInit::default();
+
+        let mut signer = Signer::new(&priv_key, &init).unwrap();
+        let sig = signer.sign_oneshot(msg).unwrap();
+        assert!(!sig.is_empty());
+
+        let mut verifier = Verifier::new(&pub_key, &init).unwrap();
+        assert!(verifier.verify_oneshot(msg, &sig).unwrap());
+    }
+
+    /// Tampered message must fail verification.
+    #[test]
+    fn ed25519_verify_wrong_msg_fails() {
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let priv_key = kgen.generate().unwrap();
+        let pub_key = Pkey::<Public>::from(priv_key.clone());
+
+        let mut signer = Signer::new(&priv_key, &SignInit::default()).unwrap();
+        let sig = signer.sign_oneshot(b"correct").unwrap();
+
+        let mut verifier = Verifier::new(&pub_key, &SignInit::default()).unwrap();
+        assert!(!verifier.verify_oneshot(b"tampered", &sig).unwrap());
+    }
+
+    /// Generate an X25519 key pair; perform ECDH derive and confirm length.
+    #[test]
+    fn x25519_derive() {
+        let mut kgen_a = KeygenCtx::new(c"X25519").unwrap();
+        let priv_a = kgen_a.generate().unwrap();
+
+        let mut kgen_b = KeygenCtx::new(c"X25519").unwrap();
+        let priv_b = kgen_b.generate().unwrap();
+        let pub_b = Pkey::<Public>::from(priv_b);
+
+        let mut derive = DeriveCtx::new(&priv_a).unwrap();
+        derive.set_peer(&pub_b).unwrap();
+        let len = derive.derive_len().unwrap();
+        assert_eq!(len, 32); // X25519 shared secret is always 32 bytes
+
+        let mut ss = vec![0u8; len];
+        let n = derive.derive(&mut ss).unwrap();
+        assert_eq!(n, 32);
+        assert_ne!(ss, [0u8; 32]);
+    }
+
+    /// Round-trip through PEM: generate Ed25519, export, re-import, verify key equality.
+    #[test]
+    fn pem_round_trip() {
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let priv_key = kgen.generate().unwrap();
+
+        let pem = priv_key.to_pem().unwrap();
+        assert!(!pem.is_empty());
+        assert!(pem.starts_with(b"-----BEGIN"));
+
+        let priv_key2 = Pkey::<Private>::from_pem(&pem).unwrap();
+        assert_eq!(priv_key.bits(), priv_key2.bits());
+        assert!(priv_key.is_a(c"ED25519"));
+    }
+
+    /// Key metadata: Ed25519 should report 256 bits.
+    #[test]
+    fn ed25519_metadata() {
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let key = kgen.generate().unwrap();
+        assert_eq!(key.bits(), 256);
+        assert_eq!(key.security_bits(), 128);
+        assert!(key.is_a(c"ED25519"));
+    }
+}

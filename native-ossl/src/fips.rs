@@ -144,33 +144,6 @@ pub(crate) mod provider_impl {
         "EvpSignatureVtable layout does not match evp_signature_st (expected 296 bytes)"
     );
 
-    // ── EVP_PKEY keydata accessor ─────────────────────────────────────────────
-    //
-    // evp_pkey_st (non-FIPS layout, i.e. without FIPS_MODULE defined):
-    //   sizeof = 136
-    //   offsetof(keydata) = 88
-    //
-    // We access it by casting the opaque EVP_PKEY* to a byte pointer and
-    // reading at the known offset.
-
-    /// Extract the provider-side `keydata` pointer from an `EVP_PKEY`.
-    ///
-    /// `keydata` is the algorithm-specific key material held by the provider's
-    /// keymgmt implementation.  It is the value passed as `provkey` to
-    /// vtable functions such as `digest_sign_init`.
-    ///
-    /// # Safety
-    /// `pkey` must be a valid, non-null `EVP_PKEY*` pointer.  The returned
-    /// pointer is valid only for the lifetime of the `EVP_PKEY`.
-    pub(crate) unsafe fn pkey_keydata(pkey: *mut sys::EVP_PKEY) -> *mut c_void {
-        const KEYDATA_OFFSET: usize = 88;
-        // Read the void* at offset 88 inside evp_pkey_st.
-        pkey.cast::<u8>()
-            .add(KEYDATA_OFFSET)
-            .cast::<*mut c_void>()
-            .read()
-    }
-
     // ── Provider state helpers ────────────────────────────────────────────────
 
     /// Returns `true` if the FIPS module is in a running (non-error) state.
@@ -289,6 +262,8 @@ pub(crate) mod provider_impl {
             provctx: *mut c_void,
             alg_name: &CStr,
         ) -> Result<Self, ErrorStack> {
+            // SAFETY: libctx is a valid OSSL_LIB_CTX* or null (global context);
+            // alg_name is a valid NUL-terminated C string from &CStr.
             let vtable_opaque = unsafe {
                 sys::EVP_SIGNATURE_fetch(
                     libctx as *mut sys::OSSL_LIB_CTX,
@@ -303,6 +278,9 @@ pub(crate) mod provider_impl {
             // Cast to our hand-written vtable struct.
             let vtable = vtable_opaque as *mut EvpSignatureVtable;
 
+            // SAFETY: vtable is a non-null EVP_SIGNATURE* just fetched above, cast
+            // to our hand-verified EvpSignatureVtable layout (size asserted at compile
+            // time).  provctx is the provider context passed in by the caller.
             let ctx = unsafe {
                 match (*vtable).newctx {
                     Some(f) => f(provctx, null()),
@@ -339,6 +317,9 @@ pub(crate) mod provider_impl {
             keydata: *mut c_void,
             params: *const sys::OSSL_PARAM,
         ) -> Result<(), ErrorStack> {
+            // SAFETY: self.vtable is non-null (set in new() and never changed).
+            // The vtable layout is verified by the size assertion.  self.ctx is
+            // a valid provider-side context created by newctx and not yet freed.
             unsafe {
                 match (*self.vtable()).digest_sign_init {
                     Some(f) => {
@@ -354,6 +335,8 @@ pub(crate) mod provider_impl {
 
         /// Feed data to the digest-sign operation.
         pub fn digest_sign_update(&mut self, data: &[u8]) -> Result<(), ErrorStack> {
+            // SAFETY: self.vtable and self.ctx are valid (see digest_sign_init).
+            // data.as_ptr()/len() are valid for the slice lifetime.
             unsafe {
                 match (*self.vtable()).digest_sign_update {
                     Some(f) => {
@@ -375,6 +358,8 @@ pub(crate) mod provider_impl {
             signature: &mut [u8],
         ) -> Result<usize, ErrorStack> {
             let mut siglen: usize = signature.len();
+            // SAFETY: self.vtable and self.ctx are valid (see digest_sign_init).
+            // signature is a valid mutable slice; siglen is initialised to its length.
             unsafe {
                 match (*self.vtable()).digest_sign_final {
                     Some(f) => {
@@ -408,6 +393,9 @@ pub(crate) mod provider_impl {
                 None    => (std::ptr::null_mut(), 0usize),
             };
             let mut siglen = sigcap;
+            // SAFETY: self.vtable and self.ctx are valid (see digest_sign_init).
+            // sigptr is either null (size-query path) or a valid mutable buffer.
+            // tbs.as_ptr()/len() are valid for the slice lifetime.
             unsafe {
                 match (*self.vtable()).digest_sign {
                     Some(f) => {
@@ -434,6 +422,7 @@ pub(crate) mod provider_impl {
             keydata: *mut c_void,
             params: *const sys::OSSL_PARAM,
         ) -> Result<(), ErrorStack> {
+            // SAFETY: self.vtable and self.ctx are valid (see digest_sign_init).
             unsafe {
                 match (*self.vtable()).digest_verify_init {
                     Some(f) => {
@@ -449,6 +438,8 @@ pub(crate) mod provider_impl {
 
         /// Feed data to the digest-verify operation.
         pub fn digest_verify_update(&mut self, data: &[u8]) -> Result<(), ErrorStack> {
+            // SAFETY: self.vtable and self.ctx are valid (see digest_sign_init).
+            // data.as_ptr()/len() are valid for the slice lifetime.
             unsafe {
                 match (*self.vtable()).digest_verify_update {
                     Some(f) => {
@@ -464,6 +455,8 @@ pub(crate) mod provider_impl {
 
         /// Finalise digest-verify.  Returns `Ok(())` if the signature is valid.
         pub fn digest_verify_final(&mut self, signature: &[u8]) -> Result<(), ErrorStack> {
+            // SAFETY: self.vtable and self.ctx are valid (see digest_sign_init).
+            // signature.as_ptr()/len() are valid for the slice lifetime.
             unsafe {
                 match (*self.vtable()).digest_verify_final {
                     Some(f) => {
@@ -488,6 +481,8 @@ pub(crate) mod provider_impl {
             signature: &[u8],
             tbs: &[u8],
         ) -> Result<(), ErrorStack> {
+            // SAFETY: self.vtable and self.ctx are valid (see digest_sign_init).
+            // Both slices' as_ptr()/len() are valid for their respective lifetimes.
             unsafe {
                 match (*self.vtable()).digest_verify {
                     Some(f) => {
@@ -511,7 +506,14 @@ pub(crate) mod provider_impl {
 
     impl Drop for ProviderSignatureCtx {
         fn drop(&mut self) {
+            // Call freectx first (provider frees its own context), then release
+            // the EVP_SIGNATURE vtable reference.  EVP_SIGNATURE_free must always
+            // run, so it is placed after the freectx call rather than inside the
+            // same unsafe block to ensure it is not skipped by a hypothetical panic
+            // in a non-conforming provider.
             if !self.ctx.is_null() {
+                // SAFETY: self.vtable is non-null and self.ctx is the context
+                // allocated by newctx; freectx is the matching destructor.
                 unsafe {
                     let vt = self.vtable as *mut EvpSignatureVtable;
                     if let Some(f) = (*vt).freectx {
@@ -520,16 +522,18 @@ pub(crate) mod provider_impl {
                 }
             }
             if !self.vtable.is_null() {
+                // SAFETY: self.vtable was obtained from EVP_SIGNATURE_fetch and
+                // has not been freed yet.
                 unsafe { sys::EVP_SIGNATURE_free(self.vtable) };
             }
         }
     }
 
-    // SAFETY: `EVP_SIGNATURE` is a global (effectively read-only after fetch),
-    // and `ProviderSignatureCtx::ctx` is thread-safe if the underlying provider
-    // implementation is thread-safe (which FIPS providers are required to be).
+    // SAFETY: `EVP_SIGNATURE*` is reference-counted and the vtable is read-only
+    // after the fetch.  `ctx` is a per-operation mutable C context; it is safe to
+    // move across threads (Send) but NOT to access concurrently from multiple
+    // threads without external synchronisation (not Sync).
     unsafe impl Send for ProviderSignatureCtx {}
-    unsafe impl Sync for ProviderSignatureCtx {}
 }
 
 #[cfg(feature = "fips-provider")]

@@ -1,0 +1,6 @@
+[workspace]
+members  = ["native-ossl-sys", "native-ossl", "examples/encrypt-demo"]
+resolver = "2"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }

@@ -6,6 +6,7 @@
 use crate::error::ErrorStack;
 use native_ossl_sys as sys;
 use std::ffi::CStr;
+use std::sync::Arc;
 
 // ── RandAlg — algorithm descriptor ───────────────────────────────────────────
 
@@ -14,6 +15,10 @@ use std::ffi::CStr;
 /// Fetched once and reused to create `RandCtx` instances.
 pub struct RandAlg {
     ptr: *mut sys::EVP_RAND,
+    /// Keeps the library context alive for the lifetime of this descriptor.
+    /// `EVP_RAND*` is bound to the context it was fetched from; dropping the
+    /// context before the algorithm descriptor would leave the pointer dangling.
+    _lib_ctx: Option<Arc<crate::lib_ctx::LibCtx>>,
 }
 
 impl RandAlg {
@@ -32,7 +37,7 @@ impl RandAlg {
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
-        Ok(RandAlg { ptr })
+        Ok(RandAlg { ptr, _lib_ctx: None })
     }
 
     /// Fetch a RAND algorithm within an explicit library context.
@@ -40,11 +45,14 @@ impl RandAlg {
     /// Use this when the DRBG must be bound to a specific provider set
     /// (e.g. a FIPS-isolated `LibCtx`).
     ///
+    /// The `Arc<LibCtx>` is retained for the lifetime of the `RandAlg` to
+    /// ensure the context outlives the algorithm descriptor.
+    ///
     /// # Errors
     ///
     /// Returns `Err` if the algorithm is not available in `ctx`.
     pub fn fetch_in(
-        ctx: &std::sync::Arc<crate::lib_ctx::LibCtx>,
+        ctx: &Arc<crate::lib_ctx::LibCtx>,
         name: &CStr,
         props: Option<&CStr>,
     ) -> Result<Self, ErrorStack> {
@@ -55,7 +63,7 @@ impl RandAlg {
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
-        Ok(RandAlg { ptr })
+        Ok(RandAlg { ptr, _lib_ctx: Some(Arc::clone(ctx)) })
     }
 
     /// Return the raw `EVP_RAND*` pointer.  Valid for the lifetime of `self`.
@@ -302,34 +310,64 @@ impl RandCtx {
 
     /// Return a reference to the process-wide **public** DRBG.
     ///
-    /// The returned value borrows the global context — it must not outlive the
-    /// library, and its `Drop` impl does **not** free the pointer.
+    /// The returned [`GlobalRandCtx`] does **not** free the pointer when dropped —
+    /// the global DRBG is owned by the OpenSSL runtime.
     ///
-    /// Pass the result as `parent` to `RandCtx::new` to chain a private DRBG
-    /// off the global one, which avoids the SEED-SRC entropy-strength limit.
+    /// Pass `Some(global.as_rand_ctx())` as the `parent` argument to
+    /// [`RandCtx::new`] to chain a child DRBG off the global instance.
     ///
     /// # Errors
     ///
     /// Returns `Err` if the global DRBG is not yet initialised.
-    pub fn public() -> Result<std::mem::ManuallyDrop<RandCtx>, crate::error::ErrorStack> {
+    pub fn public() -> Result<GlobalRandCtx, crate::error::ErrorStack> {
         let ptr = unsafe { sys::RAND_get0_public(std::ptr::null_mut()) };
         if ptr.is_null() {
             return Err(crate::error::ErrorStack::drain());
         }
-        Ok(std::mem::ManuallyDrop::new(RandCtx { ptr }))
+        Ok(GlobalRandCtx(std::mem::ManuallyDrop::new(RandCtx { ptr })))
     }
 
     /// Return a reference to the process-wide **private** DRBG.
     ///
-    /// Same borrowing semantics as `public()`.
+    /// Same semantics as [`RandCtx::public`].
     ///
     /// # Errors
-    pub fn private_global() -> Result<std::mem::ManuallyDrop<RandCtx>, crate::error::ErrorStack> {
+    pub fn private_global() -> Result<GlobalRandCtx, crate::error::ErrorStack> {
         let ptr = unsafe { sys::RAND_get0_private(std::ptr::null_mut()) };
         if ptr.is_null() {
             return Err(crate::error::ErrorStack::drain());
         }
-        Ok(std::mem::ManuallyDrop::new(RandCtx { ptr }))
+        Ok(GlobalRandCtx(std::mem::ManuallyDrop::new(RandCtx { ptr })))
+    }
+}
+
+// ── GlobalRandCtx ─────────────────────────────────────────────────────────────
+
+/// A borrowed handle to one of the process-wide global DRBGs.
+///
+/// Obtained from [`RandCtx::public`] or [`RandCtx::private_global`].
+///
+/// **Does not implement `Clone` or `Drop`** — the global DRBG is owned by the
+/// OpenSSL runtime and must not be freed through this handle.  Implements
+/// `Deref<Target = RandCtx>` so all read-only `RandCtx` operations are available,
+/// and `as_rand_ctx()` provides a `&RandCtx` to pass as a parent to [`RandCtx::new`].
+pub struct GlobalRandCtx(std::mem::ManuallyDrop<RandCtx>);
+
+// SAFETY: the underlying EVP_RAND_CTX* is the global DRBG; it is safe to move
+// this handle to another thread.
+unsafe impl Send for GlobalRandCtx {}
+
+impl std::ops::Deref for GlobalRandCtx {
+    type Target = RandCtx;
+    fn deref(&self) -> &RandCtx {
+        &self.0
+    }
+}
+
+impl GlobalRandCtx {
+    /// Borrow as `&RandCtx` for use as the `parent` argument in [`RandCtx::new`].
+    pub fn as_rand_ctx(&self) -> &RandCtx {
+        &self.0
     }
 }
 

@@ -28,6 +28,7 @@ use std::sync::Arc;
 ///     println!("Running in FIPS mode");
 /// }
 /// ```
+#[must_use]
 pub fn is_running(libctx: Option<&Arc<crate::lib_ctx::LibCtx>>) -> bool {
     let lctx = libctx.map_or(std::ptr::null_mut(), |c| c.as_ptr());
     unsafe { sys::OSSL_PROVIDER_available(lctx, c"fips".as_ptr()) != 0 }

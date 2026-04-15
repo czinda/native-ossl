@@ -99,6 +99,25 @@ impl<T: HasParams> Pkey<T> {
         self.ptr
     }
 
+    /// Return the provider-side `keydata` pointer from the `EVP_PKEY` struct.
+    ///
+    /// This is the `void *keydata` field of `evp_pkey_st` (at byte offset 88 on
+    /// x86_64 Linux with the non-FIPS struct layout).  It holds the
+    /// algorithm-specific key material allocated by the provider's keymgmt
+    /// implementation.  The pointer is valid for the lifetime of `self`.
+    ///
+    /// Only available with the `fips-provider` cargo feature.  Intended for
+    /// use inside a FIPS provider when invoking EVP_SIGNATURE vtable functions
+    /// that require `void *provkey` (= `keydata`).
+    ///
+    /// # Safety
+    /// The returned pointer points into the internal state of this `Pkey`.
+    /// It must not outlive `self` and must not be freed independently.
+    #[cfg(feature = "fips-provider")]
+    pub fn keydata(&self) -> *mut std::ffi::c_void {
+        unsafe { crate::fips::provider_impl::pkey_keydata(self.ptr) }
+    }
+
     /// Size of the key in bits (e.g. 256 for P-256, 2048 for RSA-2048).
     #[must_use]
     pub fn bits(&self) -> u32 {

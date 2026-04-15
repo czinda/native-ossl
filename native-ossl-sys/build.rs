@@ -569,6 +569,93 @@ fn allow_x509_advanced_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         .allowlist_type("OCSP_SINGLERESP")
 }
 
+// ── fips-provider second bindgen pass ────────────────────────────────────────
+
+/// Generates `fips_bindings.rs` by including non-public OpenSSL headers that
+/// expose the `EVP_SIGNATURE` vtable struct, `evp_pkey_st` internals, PROV_CTX
+/// helpers, and `ossl_prov_*` functions required by a FIPS provider.
+///
+/// Requires the `OPENSSL_SOURCE_DIR` environment variable to point to the root
+/// of the OpenSSL source tree (the directory containing `crypto/`, `include/`,
+/// and `providers/`).  The installed public headers (from pkg-config) are still
+/// used for types like `OSSL_PARAM` and `BIO`.
+fn build_fips_bindings(lib: &pkg_config::Library, out_dir: &PathBuf) {
+    let source_dir = std::env::var("OPENSSL_SOURCE_DIR").unwrap_or_else(|_| {
+        panic!(
+            "OPENSSL_SOURCE_DIR must be set when building with the fips-provider feature.\n\
+             Point it at the root of the OpenSSL source tree, e.g.:\n\
+             OPENSSL_SOURCE_DIR=/path/to/openssl cargo build --features fips-provider"
+        )
+    });
+    println!("cargo:rerun-if-env-changed=OPENSSL_SOURCE_DIR");
+
+    let source_path = std::path::PathBuf::from(&source_dir);
+    // source_path/include contains crypto/evp.h, internal/provider.h, etc.
+    let source_include = source_path.join("include");
+    // source_path/crypto/evp contains evp_local.h
+    let evp_local_dir = source_path.join("crypto").join("evp");
+    // source_path/providers/common/include contains prov/providercommon.h and prov/provider_ctx.h
+    let prov_common_include = source_path.join("providers").join("common").join("include");
+
+    let fips_wrapper = out_dir.join("fips_wrapper.h");
+    std::fs::write(
+        &fips_wrapper,
+        b"/* Non-public OpenSSL headers for fips-provider feature */\n\
+          /* Intentionally NOT defining FIPS_MODULE: native-ossl wraps the */\n\
+          /* system libcrypto, so EVP_PKEY structs use the full (non-FIPS) layout. */\n\
+          #include <openssl/evp.h>\n\
+          #include <crypto/evp.h>\n\
+          #include <openssl/fips_names.h>\n\
+          #include <internal/provider.h>\n\
+          #include <evp_local.h>\n\
+          #include <prov/providercommon.h>\n\
+          #include <prov/provider_ctx.h>\n\
+          #include <openssl/self_test.h>\n\
+          int OSSL_provider_init_int(\n\
+              const OSSL_CORE_HANDLE *handle,\n\
+              const OSSL_DISPATCH *in,\n\
+              const OSSL_DISPATCH **out,\n\
+              void **provctx);\n",
+    )
+    .expect("failed to write fips_wrapper.h");
+
+    let fips_bindings = bindgen::Builder::default()
+        .header(fips_wrapper.to_str().unwrap())
+        .layout_tests(false)
+        .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
+        // System installed OpenSSL includes (for public types like OSSL_PARAM).
+        .clang_args(lib.include_paths.iter().map(|p| format!("-I{}", p.display())))
+        // OpenSSL source tree include directories.
+        .clang_arg(format!("-I{}", source_include.display()))
+        .clang_arg(format!("-I{}", evp_local_dir.display()))
+        .clang_arg(format!("-I{}", prov_common_include.display()))
+        // Non-opaque EVP_SIGNATURE vtable struct (from evp_local.h).
+        .allowlist_type("evp_signature_st")
+        // Non-opaque EVP_PKEY struct (from crypto/evp.h) — full layout, no FIPS_MODULE.
+        .allowlist_type("evp_pkey_st")
+        // PROV_CTX struct (from prov/provider_ctx.h).
+        .allowlist_type("prov_ctx_st")
+        // Internal provider lifecycle and state helpers.
+        .allowlist_function("ossl_prov_is_running")
+        .allowlist_function("ossl_set_error_state")
+        .allowlist_function("ossl_prov_ctx_new")
+        .allowlist_function("ossl_prov_ctx_free")
+        .allowlist_function("ossl_prov_ctx_set0_handle")
+        .allowlist_function("ossl_prov_ctx_set0_libctx")
+        .allowlist_function("ossl_prov_ctx_get0_libctx")
+        .allowlist_function("ossl_prov_ctx_get0_handle")
+        // FIPS self-test constant (from openssl/self_test.h).
+        .allowlist_var("OSSL_SELF_TEST_TYPE_PCT")
+        // FIPS provider entry point (only meaningful for FIPS provider builds).
+        .allowlist_function("OSSL_provider_init_int")
+        .generate()
+        .expect("bindgen failed to generate fips bindings");
+
+    fips_bindings
+        .write_to_file(out_dir.join("fips_bindings.rs"))
+        .expect("failed to write fips_bindings.rs");
+}
+
 // ── Entry point ───────────────────────────────────────────────────────────────
 
 fn main() {
@@ -587,6 +674,14 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(ossl400)");
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR not set"));
+
+    // When the fips-provider feature is active, perform a second bindgen pass
+    // against the non-public OpenSSL headers to expose EVP_SIGNATURE vtable
+    // internals, PROV_CTX helpers, and ossl_prov_* functions needed by a FIPS
+    // provider implementation.
+    if cfg!(feature = "fips-provider") {
+        build_fips_bindings(&lib, &out_dir);
+    }
 
     let wrapper_header = out_dir.join("wrapper.h");
     std::fs::write(

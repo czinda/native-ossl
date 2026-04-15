@@ -10,6 +10,25 @@
 
 include!(concat!(env!("OUT_DIR"), "/ossl_bindings.rs"));
 
+/// Non-public OpenSSL internals required to implement a FIPS provider.
+///
+/// Only available with the `fips-provider` cargo feature.  The types here
+/// give direct access to the `EVP_SIGNATURE` vtable struct and the `evp_pkey_st`
+/// internals needed to invoke signature function pointers without going through
+/// the high-level `EVP_DigestSign*` API (which is unavailable inside a FIPS
+/// provider due to circular provider dependencies).
+#[cfg(feature = "fips-provider")]
+pub mod fips_internal {
+    #![allow(
+        non_upper_case_globals,
+        non_camel_case_types,
+        non_snake_case,
+        dead_code,
+        clippy::all,
+    )]
+    include!(concat!(env!("OUT_DIR"), "/fips_bindings.rs"));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

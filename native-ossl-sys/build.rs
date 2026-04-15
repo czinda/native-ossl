@@ -610,6 +610,61 @@ fn allow_x509_advanced_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         .allowlist_type("OCSP_SINGLERESP")
 }
 
+// ── OpenSSL discovery ────────────────────────────────────────────────────────
+
+/// Paths to the OpenSSL installation used for compilation and linking.
+struct OsslPaths {
+    /// Directories to pass as `-I` clang args (headers).
+    include_paths: Vec<std::path::PathBuf>,
+}
+
+/// Discover the OpenSSL installation.
+///
+/// When the `NATIVE_OSSL_OPENSSL_SOURCES` environment variable is set it must
+/// point to a directory that was produced by building OpenSSL in-tree (i.e. the
+/// same root that `KRYOPTIC_OPENSSL_SOURCES` points to).  The function expects:
+///
+/// * `$NATIVE_OSSL_OPENSSL_SOURCES/include/` — public OpenSSL headers
+/// * `$NATIVE_OSSL_OPENSSL_SOURCES/libcrypto.a` — static crypto library
+///
+/// When the variable is absent the function falls back to `pkg-config`.
+fn discover_openssl() -> OsslPaths {
+    println!("cargo:rerun-if-env-changed=NATIVE_OSSL_OPENSSL_SOURCES");
+
+    if let Ok(sources) = std::env::var("NATIVE_OSSL_OPENSSL_SOURCES") {
+        let base = std::path::PathBuf::from(&sources)
+            .canonicalize()
+            .unwrap_or_else(|e| {
+                panic!(
+                    "NATIVE_OSSL_OPENSSL_SOURCES={sources}: cannot canonicalize: {e}"
+                )
+            });
+        let include = base.join("include");
+        assert!(
+            include.exists(),
+            "NATIVE_OSSL_OPENSSL_SOURCES: no include/ directory at {}",
+            include.display()
+        );
+
+        println!("cargo:rustc-link-search=native={}", base.display());
+        println!("cargo:rustc-link-lib=static=crypto");
+        println!("cargo:rerun-if-changed={}/libcrypto.a", base.display());
+
+        OsslPaths {
+            include_paths: vec![include],
+        }
+    } else {
+        let lib = pkg_config::Config::new()
+            .atleast_version("3.0.7")
+            .probe("openssl")
+            .expect("openssl >= 3.0.7 not found via pkg-config");
+
+        OsslPaths {
+            include_paths: lib.include_paths,
+        }
+    }
+}
+
 // ── fips-provider second bindgen pass ────────────────────────────────────────
 
 /// Compiles a small C probe to determine the byte offset of `keydata` inside
@@ -630,7 +685,7 @@ fn allow_x509_advanced_syms(mut b: bindgen::Builder) -> bindgen::Builder {
 /// struct layout is the same regardless of CPU ISA.  For genuinely different
 /// layouts (e.g. 32-bit targets), extend the table inside this function.
 fn compute_keydata_offset(
-    lib: &pkg_config::Library,
+    paths: &OsslPaths,
     source_include: &PathBuf,
     out_dir: &PathBuf,
 ) {
@@ -683,7 +738,7 @@ fn compute_keydata_offset(
         .unwrap_or_else(|_| "cc".to_string());
 
     let mut cmd = std::process::Command::new(&cc);
-    for p in &lib.include_paths {
+    for p in &paths.include_paths {
         cmd.arg(format!("-I{}", p.display()));
     }
     cmd.arg(format!("-I{}", source_include.display()));
@@ -743,7 +798,7 @@ fn compute_keydata_offset(
 /// of the OpenSSL source tree (the directory containing `crypto/`, `include/`,
 /// and `providers/`).  The installed public headers (from pkg-config) are still
 /// used for types like `OSSL_PARAM` and `BIO`.
-fn build_fips_bindings(lib: &pkg_config::Library, out_dir: &PathBuf) {
+fn build_fips_bindings(paths: &OsslPaths, out_dir: &PathBuf) {
     let source_dir = std::env::var("OPENSSL_SOURCE_DIR").unwrap_or_else(|_| {
         panic!(
             "OPENSSL_SOURCE_DIR must be set when building with the fips-provider feature.\n\
@@ -826,7 +881,7 @@ fn build_fips_bindings(lib: &pkg_config::Library, out_dir: &PathBuf) {
         .layout_tests(false)
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         // System installed OpenSSL includes (for public types like OSSL_PARAM).
-        .clang_args(lib.include_paths.iter().map(|p| format!("-I{}", p.display())))
+        .clang_args(paths.include_paths.iter().map(|p| format!("-I{}", p.display())))
         // OpenSSL source tree include directories.
         .clang_arg(format!("-I{}", source_include.display()))
         .clang_arg(format!("-I{}", evp_local_dir.display()))
@@ -868,22 +923,17 @@ fn build_fips_bindings(lib: &pkg_config::Library, out_dir: &PathBuf) {
 
     // Compute the byte offset of evp_pkey_st::keydata via a small C probe so
     // that Pkey::keydata() is correct on all supported 64-bit LP64 targets.
-    compute_keydata_offset(lib, &source_include, out_dir);
+    compute_keydata_offset(paths, &source_include, out_dir);
 }
 
 // ── Entry point ───────────────────────────────────────────────────────────────
 
 fn main() {
-    let lib = pkg_config::Config::new()
-        .atleast_version("3.0.7")
-        .probe("openssl")
-        .expect("openssl >= 3.0.7 not found via pkg-config");
+    let paths = discover_openssl();
 
-    for path in &lib.include_paths {
+    for path in &paths.include_paths {
         println!("cargo:include={}", path.display());
     }
-    println!("cargo:rustc-link-lib=ssl");
-    println!("cargo:rustc-link-lib=crypto");
     println!("cargo:rerun-if-changed=build.rs");
     // Declare all cfg flags emitted by OsslCallbacks so rustc doesn't warn on them.
     println!("cargo::rustc-check-cfg=cfg(ossl307,ossl320,ossl350,ossl400,ossl_slhdsa,ossl_mldsa,ossl_mlkem,param_clear_free)");
@@ -895,7 +945,7 @@ fn main() {
     // internals, PROV_CTX helpers, and ossl_prov_* functions needed by a FIPS
     // provider implementation.
     if std::env::var("CARGO_FEATURE_FIPS_PROVIDER").is_ok() {
-        build_fips_bindings(&lib, &out_dir);
+        build_fips_bindings(&paths, &out_dir);
     }
 
     let wrapper_header = out_dir.join("wrapper.h");
@@ -925,7 +975,7 @@ fn main() {
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .layout_tests(false)
         .clang_args(
-            lib.include_paths
+            paths.include_paths
                 .iter()
                 .map(|p| format!("-I{}", p.display())),
         );

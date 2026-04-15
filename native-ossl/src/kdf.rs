@@ -517,6 +517,7 @@ impl KbkdfMode {
 /// Counter field length (in bits) for KBKDF counter mode.
 #[cfg(ossl350)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(ossl350, derive(Default))]
 pub enum KbkdfCounterLen {
     /// 8-bit counter.
     Bits8 = 8,
@@ -525,14 +526,8 @@ pub enum KbkdfCounterLen {
     /// 24-bit counter.
     Bits24 = 24,
     /// 32-bit counter (default).
+    #[cfg_attr(ossl350, default)]
     Bits32 = 32,
-}
-
-#[cfg(ossl350)]
-impl Default for KbkdfCounterLen {
-    fn default() -> Self {
-        KbkdfCounterLen::Bits32
-    }
 }
 
 /// KBKDF key-derivation builder (NIST SP 800-108).

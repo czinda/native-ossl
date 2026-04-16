@@ -847,7 +847,7 @@ fn build_fips_bindings(paths: &OsslPaths, out_dir: &Path) {
     let prov_common_include = source_path.join("providers").join("common").join("include");
 
     let fips_wrapper = out_dir.join("fips_wrapper.h");
-    std::fs::write(
+    write_if_changed(
         &fips_wrapper,
         b"/* Non-public OpenSSL headers for fips-provider feature */\n\
           /* Intentionally NOT defining FIPS_MODULE: native-ossl wraps the */\n\
@@ -903,8 +903,7 @@ fn build_fips_bindings(paths: &OsslPaths, out_dir: &Path) {
               const OSSL_DISPATCH *in,\n\
               const OSSL_DISPATCH **out,\n\
               void **provctx);\n",
-    )
-    .expect("failed to write fips_wrapper.h");
+    );
 
     let fips_bindings = bindgen::Builder::default()
         .header(fips_wrapper.to_str().unwrap())
@@ -961,6 +960,22 @@ fn build_fips_bindings(paths: &OsslPaths, out_dir: &Path) {
     compute_keydata_offset(paths, &source_include, out_dir);
 }
 
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+/// Write `content` to `path` only when the existing file differs.
+///
+/// `std::fs::write` always updates mtime even for identical content.
+/// Because `bindgen::CargoCallbacks` emits `cargo:rerun-if-changed` for every
+/// header it reads — including the ones we synthesise in `$OUT_DIR` — an
+/// unconditional write causes Cargo to consider the crate dirty on every
+/// invocation, forcing a full rebuild even when nothing has changed.
+fn write_if_changed(path: &Path, content: &[u8]) {
+    if std::fs::read(path).ok().as_deref() != Some(content) {
+        std::fs::write(path, content)
+            .unwrap_or_else(|e| panic!("failed to write {}: {e}", path.display()));
+    }
+}
+
 // ── Entry point ───────────────────────────────────────────────────────────────
 
 fn main() {
@@ -984,7 +999,7 @@ fn main() {
     }
 
     let wrapper_header = out_dir.join("wrapper.h");
-    std::fs::write(
+    write_if_changed(
         &wrapper_header,
         b"#include <openssl/evp.h>\n\
           #include <openssl/bio.h>\n\
@@ -1001,8 +1016,7 @@ fn main() {
           #include <openssl/pkcs12.h>\n\
           #include <openssl/ocsp.h>\n\
           #include <openssl/stack.h>\n",
-    )
-    .expect("failed to write wrapper.h");
+    );
 
     let mut builder = bindgen::Builder::default()
         .header(wrapper_header.to_str().unwrap())

@@ -1,0 +1,7 @@
+# Crate publish order — each line is a workspace-relative path to the crate directory.
+# Dependency order: each crate must appear after all workspace crates it depends on.
+#
+# Excluded (not published): examples/encrypt-demo
+
+native-ossl-sys
+native-ossl

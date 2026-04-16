@@ -465,8 +465,15 @@ impl From<Pkey<Private>> for Pkey<Public> {
 // ── Key import from OSSL_PARAM ────────────────────────────────────────────────
 
 // EVP_PKEY_fromdata / EVP_PKEY_todata selection constants.
-const PKEY_PUBLIC_KEY: i32 = 2;
-const PKEY_KEYPAIR: i32 = 3;
+// These must match the macros in <openssl/keymgmt.h>:
+//   EVP_PKEY_PUBLIC_KEY = OSSL_KEYMGMT_SELECT_ALL_PARAMETERS | SELECT_PUBLIC_KEY
+//                       = (0x04 | 0x80) | 0x02 = 0x86
+//   EVP_PKEY_KEYPAIR    = EVP_PKEY_PUBLIC_KEY | SELECT_PRIVATE_KEY
+//                       = 0x86 | 0x01 = 0x87
+// Using the bare SELECT_PUBLIC_KEY (0x02) would omit domain parameters, which
+// breaks EC keys (the curve group is a domain parameter, not a public-key param).
+const PKEY_PUBLIC_KEY: i32 = 0x86;
+const PKEY_KEYPAIR: i32 = 0x87;
 
 /// Shared implementation for `EVP_PKEY_fromdata`.
 fn pkey_fromdata(

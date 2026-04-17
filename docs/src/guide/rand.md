@@ -78,10 +78,11 @@ impl RandCtx {
     pub fn state(&self) -> RandState;
 }
 
-impl Clone for RandCtx { /* EVP_RAND_CTX_up_ref */ }
+    #[cfg(ossl310)]
+    impl Clone for RandCtx { /* EVP_RAND_CTX_up_ref */ }
 ```
 
-`RandCtx` is `Clone` (via `EVP_RAND_CTX_up_ref`) but `generate` takes `&mut self`
+`RandCtx` is `Clone` (via `EVP_RAND_CTX_up_ref`, OpenSSL 3.1.0+) but `generate` takes `&mut self`
 because the DRBG state changes on each call. Use a `Mutex<RandCtx>` for shared access.
 
 ## `GenerateRequest`

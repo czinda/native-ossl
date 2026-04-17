@@ -57,12 +57,25 @@ impl Pkey<Private> {
     /// Load from PEM using an explicit library context (FIPS isolation).
     pub fn from_pem_in(ctx: &Arc<LibCtx>, pem: &[u8]) -> Result<Self, ErrorStack>;
 
+    /// Load from passphrase-encrypted PEM.
+    /// Passes `passphrase` to OpenSSL via a `pem_password_cb`.
+    /// Use `from_pem` for unencrypted PEM.
+    pub fn from_pem_passphrase(pem: &[u8], passphrase: &[u8]) -> Result<Self, ErrorStack>;
+
     /// Load from DER (PKCS#8 or traditional, auto-detected).
     /// Uses MemBioBuf — reads directly from caller's slice without copying.
     pub fn from_der(der: &[u8]) -> Result<Self, ErrorStack>;
 
     /// Serialize to PEM (PKCS#8 `BEGIN PRIVATE KEY` format).
     pub fn to_pem(&self) -> Result<Vec<u8>, ErrorStack>;
+
+    /// Serialize to passphrase-encrypted PKCS#8 PEM (`BEGIN ENCRYPTED PRIVATE KEY`).
+    /// `cipher` controls the wrapping algorithm (e.g. `CipherAlg::fetch(c"AES-256-CBC", None)`).
+    pub fn to_pem_encrypted(&self, cipher: &CipherAlg, passphrase: &[u8]) -> Result<Vec<u8>, ErrorStack>;
+
+    /// Serialize to unencrypted PKCS#8 DER (`PrivateKeyInfo` / RFC 5958).
+    /// Avoids the base64 round-trip of `to_pem`. Use `to_pem_encrypted` for an encrypted form.
+    pub fn to_pkcs8_der(&self) -> Result<Vec<u8>, ErrorStack>;
 }
 ```
 

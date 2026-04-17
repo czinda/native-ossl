@@ -71,6 +71,16 @@ impl DigestCtx {
     /// Equivalent to `EVP_MD_CTX_copy_ex` — a deep copy of the hashing state.
     pub fn fork(&self) -> Result<DigestCtx, ErrorStack>;
 
+    /// Create an uninitialized context not yet associated with any algorithm.
+    /// Useful when a raw `EVP_MD_CTX*` handle is needed before a higher-level
+    /// init call (e.g. `EVP_DigestSignInit_ex`).
+    pub fn new_empty() -> Result<DigestCtx, ErrorStack>;
+
+    /// Reinitialise this context for reuse, associating it with a new algorithm.
+    /// Pass `None` for `params` when no extra initialisation parameters are needed.
+    /// Cheaper than dropping and creating a fresh context.
+    pub fn reinit(&mut self, alg: &DigestAlg, params: Option<&Params<'_>>) -> Result<(), ErrorStack>;
+
     // ── State serialization — requires OpenSSL >= 4.0 (#[cfg(ossl_v400)]) ────────
 
     /// Query the number of bytes needed to serialize the current mid-stream state.

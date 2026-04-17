@@ -216,6 +216,40 @@ pub enum KbkdfCounterLen {
 }
 ```
 
+### `Pkcs12KdfBuilder<'a>`
+
+PKCS#12 (RFC 7292 Appendix B) legacy KDF. Needed only for interoperability with
+PKCS#12 files encrypted with deprecated algorithms such as
+`PBEWithSHAAnd3-KeyTripleDES-CBC`. New PKCS#12 files should use PBES2/PBKDF2 instead.
+
+```rust
+pub enum Pkcs12KdfId {
+    Key = 1,  // cipher key bytes
+    Iv  = 2,  // cipher IV bytes
+    Mac = 3,  // MAC key bytes
+}
+
+pub struct Pkcs12KdfBuilder<'a> { /* borrowed slices */ }
+
+impl<'a> Pkcs12KdfBuilder<'a> {
+    /// Create a PKCS#12 KDF builder.
+    ///
+    /// - `md`       — hash algorithm (SHA-1 for legacy 3DES; SHA-256 for PBES2).
+    /// - `password` — UTF-8 passphrase bytes.
+    /// - `salt`     — random salt (RFC 7292 recommends 8 bytes).
+    /// - `id`       — which component to derive: Key, Iv, or Mac.
+    ///
+    /// Default iteration count: 2048.
+    pub fn new(md: &'a DigestAlg, password: &'a [u8], salt: &'a [u8], id: Pkcs12KdfId) -> Self;
+
+    /// Override the iteration count.
+    pub fn iterations(self, n: u32) -> Self;
+
+    pub fn derive(self, out: &mut [u8]) -> Result<(), ErrorStack>;
+    pub fn derive_to_vec(self, len: usize) -> Result<Vec<u8>, ErrorStack>;
+}
+```
+
 ## Raw KDF Access
 
 For algorithms without a typed builder (`TLS13-KDF`, `SSKDF`, `X963KDF`, etc.):
@@ -246,6 +280,7 @@ impl KdfCtx {
 | `ScryptBuilder` | `c"SCRYPT"` | RFC 7914 |
 | `SshkdfBuilder` | `c"SSHKDF"` | RFC 4253 §7.2 |
 | `KbkdfBuilder` | `c"KBKDF"` | NIST SP 800-108 |
+| `Pkcs12KdfBuilder` | `c"PKCS12KDF"` | RFC 7292 Appendix B |
 | `KdfCtx` direct | `c"TLS13-KDF"` | RFC 8446 |
 | `KdfCtx` direct | `c"SSKDF"` | NIST SP 800-56Cr2 |
 | `KdfCtx` direct | `c"X963KDF"` | ANSI X9.63 |

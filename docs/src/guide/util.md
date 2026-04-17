@@ -2,8 +2,38 @@
 
 ## Overview
 
-The `util` module provides `SecretBuf`, a heap buffer that is securely zeroed
-via `OPENSSL_cleanse` when dropped.
+The `util` module provides two utilities:
+
+- **`ct_eq`** — constant-time byte-slice equality backed by `CRYPTO_memcmp`
+- **`SecretBuf`** — a heap buffer that is securely zeroed via `OPENSSL_cleanse` when dropped
+
+## `ct_eq` — Constant-Time Equality
+
+```rust
+/// Compare two byte slices for equality in constant time.
+///
+/// Returns `true` if both slices have the same length and content.
+/// Returns `false` without leaking which byte differed or at what index.
+///
+/// Backed by OpenSSL's `CRYPTO_memcmp`, which is resistant to
+/// compiler dead-store elimination and branch-prediction side channels.
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool;
+```
+
+Use `ct_eq` when comparing MAC tags, authentication tokens, or any value where
+a timing side channel could assist an attacker. Do **not** use `==` on secret
+byte slices in security-sensitive paths.
+
+```rust
+use native_ossl::util::ct_eq;
+
+let expected_tag = /* HMAC output */;
+let received_tag = /* from network */;
+
+if !ct_eq(&expected_tag, &received_tag) {
+    return Err("MAC verification failed");
+}
+```
 
 ## `SecretBuf` — Secure Heap Buffer
 

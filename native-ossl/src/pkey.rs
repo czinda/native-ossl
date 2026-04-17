@@ -773,6 +773,34 @@ impl Signer {
         sig.truncate(siglen);
         Ok(sig)
     }
+
+    /// One-shot sign over `data` into a caller-provided buffer `sig`.
+    ///
+    /// The buffer must be at least as large as the maximum signature size for
+    /// the key (use `EVP_PKEY_get_size` or the algorithm's known fixed length).
+    /// For algorithms with a fixed signature size (e.g. ML-DSA, Ed25519), the
+    /// caller can pre-allocate the exact size and avoid the null-output query.
+    ///
+    /// Returns the number of bytes written.  The caller should truncate `sig`
+    /// to the returned length if the actual size may differ from the buffer size.
+    ///
+    /// # Errors
+    pub fn sign_into(&mut self, data: &[u8], sig: &mut [u8]) -> Result<usize, ErrorStack> {
+        let mut siglen = sig.len();
+        let rc = unsafe {
+            sys::EVP_DigestSign(
+                self.ctx.as_ptr(),
+                sig.as_mut_ptr(),
+                std::ptr::addr_of_mut!(siglen),
+                data.as_ptr(),
+                data.len(),
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(siglen)
+    }
 }
 
 // ── Verifier — streaming DigestVerify ─────────────────────────────────────────
@@ -1643,6 +1671,36 @@ impl MessageSigner {
         }
         Ok(siglen)
     }
+
+    /// One-shot sign over `data` using `EVP_PKEY_sign`.
+    ///
+    /// The context must have been initialised with `EVP_PKEY_sign_message_init`
+    /// (this type's constructor); `EVP_PKEY_sign` accepts both
+    /// `EVP_PKEY_OP_SIGN` and `EVP_PKEY_OP_SIGNMSG` operation modes.
+    ///
+    /// When `sig` is `None` the call is a **cheap length query**: for ML-DSA
+    /// and other algorithms with a fixed output size, no cryptographic
+    /// computation is performed.  When `sig` is `Some(buf)` the signature is
+    /// written and the number of bytes actually written is returned.
+    ///
+    /// The context is *not* consumed so the same `MessageSigner` may be reused
+    /// across a size-query + actual-sign pair without re-initialisation.
+    ///
+    /// # Errors
+    pub fn sign(&mut self, data: &[u8], sig: Option<&mut [u8]>) -> Result<usize, ErrorStack> {
+        let (sig_ptr, mut siglen) = match sig {
+            Some(buf) => (buf.as_mut_ptr(), buf.len()),
+            None => (std::ptr::null_mut(), 0usize),
+        };
+        crate::ossl_call!(sys::EVP_PKEY_sign(
+            self.ctx,
+            sig_ptr,
+            std::ptr::addr_of_mut!(siglen),
+            data.as_ptr(),
+            data.len(),
+        ))?;
+        Ok(siglen)
+    }
 }
 
 #[cfg(ossl320)]
@@ -1776,6 +1834,29 @@ impl MessageVerifier {
         }
         Ok(())
     }
+
+    /// One-shot verify `sig` over `data` using `EVP_PKEY_verify`.
+    ///
+    /// The context must have been initialised with `EVP_PKEY_verify_message_init`
+    /// (this type's constructor); `EVP_PKEY_verify` accepts both
+    /// `EVP_PKEY_OP_VERIFY` and `EVP_PKEY_OP_VERIFYMSG` operation modes.
+    ///
+    /// Returns `Ok(true)` if the signature verifies, `Ok(false)` if it does
+    /// not.  Fatal protocol or library errors are returned as `Err`.
+    ///
+    /// The context is *not* consumed and may be reused for further verifications.
+    ///
+    /// # Errors
+    pub fn verify(&mut self, data: &[u8], sig: &[u8]) -> Result<bool, ErrorStack> {
+        let rc = unsafe {
+            sys::EVP_PKEY_verify(self.ctx, sig.as_ptr(), sig.len(), data.as_ptr(), data.len())
+        };
+        match rc {
+            1 => Ok(true),
+            0 => Ok(false),
+            _ => Err(ErrorStack::drain()),
+        }
+    }
 }
 
 #[cfg(ossl320)]
@@ -1869,6 +1950,76 @@ mod tests {
         assert_eq!(key.bits(), 256);
         assert_eq!(key.security_bits(), 128);
         assert!(key.is_a(c"ED25519"));
+    }
+
+    /// ML-DSA-44 sign and verify using `MessageSigner::sign` / `MessageVerifier::verify`.
+    #[cfg(ossl320)]
+    #[test]
+    fn ml_dsa_44_sign_verify() {
+        let mut kgen = KeygenCtx::new(c"ML-DSA-44").unwrap();
+        let priv_key = kgen.generate().unwrap();
+        let pub_key = Pkey::<Public>::from(priv_key.clone());
+
+        let msg = b"hello ML-DSA-44";
+
+        let mut alg = SigAlg::fetch(c"ML-DSA-44", None).unwrap();
+        let mut signer = MessageSigner::new(&priv_key, &mut alg, None).unwrap();
+        // NULL size query must be cheap (FIPS 204 fixed 2420 bytes).
+        let sig_len = signer.sign(msg, None).unwrap();
+        assert_eq!(sig_len, 2420);
+        let mut sig = vec![0u8; sig_len];
+        let written = signer.sign(msg, Some(&mut sig)).unwrap();
+        assert_eq!(written, 2420);
+
+        let mut alg2 = SigAlg::fetch(c"ML-DSA-44", None).unwrap();
+        let mut ver = MessageVerifier::new(&pub_key, &mut alg2, None).unwrap();
+        assert!(ver.verify(msg, &sig).unwrap());
+
+        // Tampered signature must fail.
+        let mut bad = sig.clone();
+        bad[0] ^= 0xff;
+        assert!(!ver.verify(msg, &bad).unwrap());
+    }
+
+    /// ML-DSA-44 sign with a context string (FIPS 204 domain separation).
+    #[cfg(ossl320)]
+    #[test]
+    fn ml_dsa_44_sign_with_context() {
+        let mut kgen = KeygenCtx::new(c"ML-DSA-44").unwrap();
+        let priv_key = kgen.generate().unwrap();
+        let pub_key = Pkey::<Public>::from(priv_key.clone());
+
+        let msg = b"signed with context";
+        let ctx_bytes = b"my-app-domain";
+
+        let ctx_params = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_octet_slice(c"context-string", ctx_bytes)
+            .unwrap()
+            .build()
+            .unwrap();
+
+        let mut alg = SigAlg::fetch(c"ML-DSA-44", None).unwrap();
+        let mut signer = MessageSigner::new(&priv_key, &mut alg, Some(&ctx_params)).unwrap();
+        let sig_len = signer.sign(msg, None).unwrap();
+        let mut sig = vec![0u8; sig_len];
+        signer.sign(msg, Some(&mut sig)).unwrap();
+
+        // Same context: verify must succeed.
+        let mut alg2 = SigAlg::fetch(c"ML-DSA-44", None).unwrap();
+        let mut ver = MessageVerifier::new(&pub_key, &mut alg2, Some(&ctx_params)).unwrap();
+        assert!(ver.verify(msg, &sig).unwrap());
+
+        // Different context: verify must fail.
+        let other_params = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_octet_slice(c"context-string", b"other-domain")
+            .unwrap()
+            .build()
+            .unwrap();
+        let mut alg3 = SigAlg::fetch(c"ML-DSA-44", None).unwrap();
+        let mut ver_bad = MessageVerifier::new(&pub_key, &mut alg3, Some(&other_params)).unwrap();
+        assert!(!ver_bad.verify(msg, &sig).unwrap());
     }
 
     /// `RawSigner` / `RawVerifier` round-trip with P-256 ECDSA over a pre-hashed digest.

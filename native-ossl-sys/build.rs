@@ -291,6 +291,7 @@ fn allow_pkey_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "EVP_PKEY_up_ref",
         "EVP_PKEY_get_bits",
         "EVP_PKEY_get_security_bits",
+        "EVP_PKEY_get_size",
         "EVP_PKEY_is_a",
         "EVP_PKEY_get_params",
         "EVP_PKEY_eq",

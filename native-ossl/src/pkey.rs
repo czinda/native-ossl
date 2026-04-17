@@ -1686,6 +1686,11 @@ impl MessageSigner {
     /// The context is *not* consumed so the same `MessageSigner` may be reused
     /// across a size-query + actual-sign pair without re-initialisation.
     ///
+    /// Contrast with [`sign_oneshot`](Self::sign_oneshot): `sign_oneshot`
+    /// consumes `self` and always writes a signature; `sign` borrows `self`,
+    /// can query the required length cheaply (pass `sig = None`), and can be
+    /// called multiple times on the same context.
+    ///
     /// # Errors
     pub fn sign(&mut self, data: &[u8], sig: Option<&mut [u8]>) -> Result<usize, ErrorStack> {
         let (sig_ptr, mut siglen) = match sig {
@@ -1845,6 +1850,10 @@ impl MessageVerifier {
     /// not.  Fatal protocol or library errors are returned as `Err`.
     ///
     /// The context is *not* consumed and may be reused for further verifications.
+    ///
+    /// Contrast with [`verify_oneshot`](Self::verify_oneshot): `verify_oneshot`
+    /// consumes `self`; `verify` borrows `self` and may be called repeatedly
+    /// without re-creating the context.
     ///
     /// # Errors
     pub fn verify(&mut self, data: &[u8], sig: &[u8]) -> Result<bool, ErrorStack> {

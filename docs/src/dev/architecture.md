@@ -259,7 +259,7 @@ or forward-ports individual algorithm families.
 | Feature | Default | Effect |
 |---------|---------|--------|
 | `dynamic` | yes | Link against system OpenSSL |
-| `vendored` | no | Build from `NATIVE_OSSL_OPENSSL_SOURCES` env |
+| `vendored` | no | Build from `KRYOPTIC_OPENSSL_SOURCES` or `NATIVE_OSSL_OPENSSL_SOURCES` env |
 | `fips` | no | Link `libfips.a` instead of `libcrypto.a` |
 | `fips-provider` | no | Enable bindings for non-public provider-internal headers (x86_64 Linux) |
 

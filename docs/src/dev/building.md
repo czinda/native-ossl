@@ -224,7 +224,7 @@ To build against a specific OpenSSL source tree rather than the system library:
 
 ```bash
 # Point to the OpenSSL source tree
-export NATIVE_OSSL_OPENSSL_SOURCES=/path/to/openssl-3.5.0
+export KRYOPTIC_OPENSSL_SOURCES=/path/to/openssl-3.5.0   # or NATIVE_OSSL_OPENSSL_SOURCES
 
 cargo build --features vendored
 ```

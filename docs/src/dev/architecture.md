@@ -237,7 +237,7 @@ Minimum: OpenSSL 3.0.7. Eight cfg flags are emitted:
 | `ossl307` | always (≥ 3.0.7 floor) | baseline; signals minimum is met |
 | `ossl320` | `>= 0x3020_0000` | `MessageSigner`, `MessageVerifier`, `SigAlg`, `EncapCtx`, `DecapCtx`, `GlobalRandCtx`, `RandCtx::public`, `RandCtx::private_global` |
 | `ossl350` | `>= 0x3050_0000` | `SshkdfBuilder`, `SshkdfKeyType`, `KbkdfBuilder`, `KbkdfMode`, `KbkdfCounterLen` |
-| `ossl400` | `>= 0x4000_0000` | `DigestCtx::serialize_size`, `DigestCtx::serialize`, `DigestCtx::deserialize` |
+| `ossl_v400` | `>= 0x4000_0000` | `DigestCtx::serialize_size`, `DigestCtx::serialize`, `DigestCtx::deserialize` |
 
 **Algorithm-presence flags** (from `str_macro` / `func_macro`; present only when
 the corresponding algorithm family is compiled into the installed OpenSSL):

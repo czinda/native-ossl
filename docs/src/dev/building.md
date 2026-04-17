@@ -144,7 +144,7 @@ The build system detects capabilities automatically — no manual flags are need
 | `ossl307` | 3.0.7 (floor) | always active; baseline signal |
 | `ossl320` | 3.2.0 | `MessageSigner`, `MessageVerifier`, `SigAlg`, `EncapCtx`, `DecapCtx`, `GlobalRandCtx`, `RandCtx::public/private_global` |
 | `ossl350` | 3.5.0 | `SshkdfBuilder`, `KbkdfBuilder` and related types |
-| `ossl400` | 4.0.0 | `DigestCtx::serialize_size`, `DigestCtx::serialize`, `DigestCtx::deserialize` |
+| `ossl_v400` | 4.0.0 | `DigestCtx::serialize_size`, `DigestCtx::serialize`, `DigestCtx::deserialize` |
 
 **Algorithm-presence flags** (from header macros; absent when the algorithm
 family was not compiled into this OpenSSL installation):

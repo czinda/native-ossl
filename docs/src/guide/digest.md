@@ -71,7 +71,7 @@ impl DigestCtx {
     /// Equivalent to `EVP_MD_CTX_copy_ex` — a deep copy of the hashing state.
     pub fn fork(&self) -> Result<DigestCtx, ErrorStack>;
 
-    // ── State serialization — requires OpenSSL >= 4.0 (#[cfg(ossl400)]) ────────
+    // ── State serialization — requires OpenSSL >= 4.0 (#[cfg(ossl_v400)]) ────────
 
     /// Query the number of bytes needed to serialize the current mid-stream state.
     ///
@@ -79,7 +79,7 @@ impl DigestCtx {
     /// returns the required buffer size without writing any data.
     ///
     /// Only compiled when built against OpenSSL >= 4.0.
-    #[cfg(ossl400)]
+    #[cfg(ossl_v400)]
     pub fn serialize_size(&self) -> Result<usize, ErrorStack>;
 
     /// Serialize the current mid-stream hash state into `out`.
@@ -90,7 +90,7 @@ impl DigestCtx {
     /// mid-stream state.
     ///
     /// Only compiled when built against OpenSSL >= 4.0.
-    #[cfg(ossl400)]
+    #[cfg(ossl_v400)]
     pub fn serialize(&self, out: &mut [u8]) -> Result<usize, ErrorStack>;
 
     /// Restore mid-stream hash state from bytes produced by `serialize()`.
@@ -100,7 +100,7 @@ impl DigestCtx {
     /// exactly the same state as when `serialize()` was called.
     ///
     /// Only compiled when built against OpenSSL >= 4.0.
-    #[cfg(ossl400)]
+    #[cfg(ossl_v400)]
     pub fn deserialize(&mut self, data: &[u8]) -> Result<(), ErrorStack>;
 }
 ```
@@ -113,9 +113,9 @@ pointer inside the C context; the `DigestAlg` wrapper can be dropped independent
 ## State Serialization (OpenSSL >= 4.0 only)
 
 > These three methods are only compiled when the crate is built against
-> OpenSSL >= 4.0. They are gated by `#[cfg(ossl400)]`, which is set
+> OpenSSL >= 4.0. They are gated by `#[cfg(ossl_v400)]`, which is set
 > automatically by the build system when `OPENSSL_VERSION_NUMBER >= 0x4000_0000`.
-> Code using them must guard call sites with `#[cfg(ossl400)]` as well.
+> Code using them must guard call sites with `#[cfg(ossl_v400)]` as well.
 
 OpenSSL 4.0 introduced `EVP_MD_CTX_serialize` and `EVP_MD_CTX_deserialize`,
 which let you snapshot the internal state of a mid-stream hash context to an
@@ -174,7 +174,7 @@ assert_eq!(out_original, out_restored);
 
 | | `fork()` | `serialize()` / `deserialize()` |
 |---|---------|-------------------------------|
-| Availability | OpenSSL >= 3.5 | OpenSSL >= 4.0 (`ossl400` cfg) |
+| Availability | OpenSSL >= 3.5 | OpenSSL >= 4.0 (`ossl_v400` cfg) |
 | Scope | In-process copy | Portable byte buffer |
 | Cost | Deep C context copy | Serialize to/from bytes |
 | Use case | Parallel suffix hashing | Checkpointing, IPC, persistence |
@@ -263,7 +263,7 @@ fork.finish(&mut hash_b)?;
 - **Property queries** (`fips=yes`) can be passed as the `props` argument to `fetch`
   or `fetch_in` to restrict which implementation is selected.
 - **`serialize`/`deserialize` require OpenSSL >= 4.0** — these methods are compiled
-  only when `#[cfg(ossl400)]` is active. The `ossl400` cfg flag is set automatically
+  only when `#[cfg(ossl_v400)]` is active. The `ossl_v400` cfg flag is set automatically
   by `native-ossl/build.rs` when the detected `OPENSSL_VERSION_NUMBER` is
   `>= 0x4000_0000`. Not all algorithms or providers may support serialization even on
   OpenSSL 4.0; `serialize_size()` returns `Err` in that case.

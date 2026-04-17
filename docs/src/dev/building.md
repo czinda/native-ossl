@@ -142,7 +142,8 @@ The build system detects capabilities automatically — no manual flags are need
 | cfg flag | Minimum version | APIs enabled |
 |----------|----------------|-------------|
 | `ossl307` | 3.0.7 (floor) | always active; baseline signal |
-| `ossl320` | 3.2.0 | `MessageSigner`, `MessageVerifier`, `SigAlg`, `EncapCtx`, `DecapCtx`, `GlobalRandCtx`, `RandCtx::public/private_global` |
+| `ossl310` | 3.1.0 | `Clone for RandCtx` |
+| `ossl320` | 3.2.0 | `MessageSigner`, `MessageVerifier`, `SigAlg`, `EncapCtx`, `DecapCtx`, `GlobalRandCtx`, `RandCtx::public/private_global`, `ErrState` |
 | `ossl350` | 3.5.0 | `SshkdfBuilder`, `KbkdfBuilder` and related types |
 | `ossl_v400` | 4.0.0 | `DigestCtx::serialize_size`, `DigestCtx::serialize`, `DigestCtx::deserialize` |
 

@@ -235,7 +235,8 @@ Minimum: OpenSSL 3.0.7. Eight cfg flags are emitted:
 | cfg flag | Condition | APIs gated |
 |----------|-----------|------------|
 | `ossl307` | always (≥ 3.0.7 floor) | baseline; signals minimum is met |
-| `ossl320` | `>= 0x3020_0000` | `MessageSigner`, `MessageVerifier`, `SigAlg`, `EncapCtx`, `DecapCtx`, `GlobalRandCtx`, `RandCtx::public`, `RandCtx::private_global` |
+| `ossl310` | `>= 0x3010_0000` | `Clone for RandCtx` |
+| `ossl320` | `>= 0x3020_0000` | `MessageSigner`, `MessageVerifier`, `SigAlg`, `EncapCtx`, `DecapCtx`, `GlobalRandCtx`, `RandCtx::public`, `RandCtx::private_global`, `ErrState` |
 | `ossl350` | `>= 0x3050_0000` | `SshkdfBuilder`, `SshkdfKeyType`, `KbkdfBuilder`, `KbkdfMode`, `KbkdfCounterLen` |
 | `ossl_v400` | `>= 0x4000_0000` | `DigestCtx::serialize_size`, `DigestCtx::serialize`, `DigestCtx::deserialize` |
 

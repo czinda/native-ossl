@@ -172,6 +172,22 @@ impl MacCtx {
         unsafe { sys::EVP_MAC_CTX_get_mac_size(self.ptr) }
     }
 
+    /// Block size of the underlying MAC algorithm in bytes.
+    ///
+    /// For HMAC, this is the block size of the underlying hash (e.g. 64 for
+    /// SHA-256, 128 for SHA-384/SHA-512). Required by protocols that derive
+    /// IPAD/OPAD or align buffers to the hash block size.
+    ///
+    /// Returns `0` before [`MacCtx::init`] is called.
+    #[must_use]
+    pub fn block_size(&self) -> usize {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - EVP_MAC_CTX_get_block_size reads algorithm metadata; no mutation
+        // - &self ensures no concurrent mutable access
+        unsafe { sys::EVP_MAC_CTX_get_block_size(self.ptr) }
+    }
+
     /// Fork the current mid-stream state into a new context (`EVP_MAC_CTX_dup`).
     ///
     /// Named `fork` (not `clone`) to signal this is a potentially expensive deep copy.
@@ -389,6 +405,53 @@ mod tests {
             hex::encode(out),
             "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
         );
+    }
+
+    #[test]
+    fn mac_ctx_block_size_before_init_is_zero() {
+        let alg = MacAlg::fetch(c"HMAC", None).unwrap();
+        let ctx = MacCtx::new(&alg).unwrap();
+        // EVP_MAC_CTX_get_block_size returns 0 when the sub-algorithm (digest)
+        // has not been set yet via init.
+        assert_eq!(ctx.block_size(), 0);
+    }
+
+    #[test]
+    fn mac_ctx_block_size_hmac_sha256() {
+        let digest = DigestAlg::fetch(c"SHA2-256", None).unwrap();
+        let alg = MacAlg::fetch(c"HMAC", None).unwrap();
+        let mut ctx = MacCtx::new(&alg).unwrap();
+        let nid = digest.nid();
+        let name_ptr = unsafe { native_ossl_sys::OBJ_nid2sn(nid) };
+        let name = unsafe { std::ffi::CStr::from_ptr(name_ptr) };
+        let params = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_utf8_string(c"digest", name)
+            .unwrap()
+            .build()
+            .unwrap();
+        ctx.init(&[0u8; 32], Some(&params)).unwrap();
+        // SHA-256 uses 512-bit (64-byte) blocks.
+        assert_eq!(ctx.block_size(), 64);
+    }
+
+    #[test]
+    fn mac_ctx_block_size_hmac_sha512() {
+        let digest = DigestAlg::fetch(c"SHA2-512", None).unwrap();
+        let alg = MacAlg::fetch(c"HMAC", None).unwrap();
+        let mut ctx = MacCtx::new(&alg).unwrap();
+        let nid = digest.nid();
+        let name_ptr = unsafe { native_ossl_sys::OBJ_nid2sn(nid) };
+        let name = unsafe { std::ffi::CStr::from_ptr(name_ptr) };
+        let params = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_utf8_string(c"digest", name)
+            .unwrap()
+            .build()
+            .unwrap();
+        ctx.init(&[0u8; 64], Some(&params)).unwrap();
+        // SHA-512 uses 1024-bit (128-byte) blocks.
+        assert_eq!(ctx.block_size(), 128);
     }
 
     /// `MacCtx::fork` mid-stream — two different suffixes produce different MACs.

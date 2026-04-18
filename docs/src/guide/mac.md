@@ -57,6 +57,9 @@ impl MacCtx {
     /// Expected MAC output length. Available after `init`.
     pub fn mac_size(&self) -> usize;
 
+    /// Block size of the underlying MAC algorithm in bytes. Returns `0` before `init`.
+    pub fn block_size(&self) -> usize;
+
     /// Fork the current mid-stream state into a new independent context.
     pub fn fork(&self) -> Result<MacCtx, ErrorStack>;
 }
@@ -212,3 +215,6 @@ fork.finish(&mut mac_b)?;
   potentially expensive.
 - **KMAC customisation string** — pass it through `Params` at `init` time using
   `push_utf8_string(c"custom", c"my_context")`.
+- **`block_size()` before `init`** — `EVP_MAC_CTX_get_block_size` returns `0` when the
+  sub-algorithm (e.g. the digest for HMAC) has not yet been set via `init`. Always call
+  `init` before reading `block_size()` for HMAC/CMAC contexts.

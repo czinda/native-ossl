@@ -290,6 +290,108 @@ server.read(&mut buf)?;
 assert_eq!(&buf, b"ping");
 ```
 
+## Fluent Builders
+
+`SslCtxBuilder<R>` is a typestate fluent builder for constructing a [`SslCtx`].
+The type parameter `R` (either `Server` or `Client`) restricts which methods are
+available, ensuring that server-only methods (e.g. `certificate`, `private_key`)
+cannot be called on a client builder and vice versa.
+
+### Server Builder
+
+```rust
+use native_ossl::ssl::{SslCtxBuilder, Server, TlsVersion};
+use native_ossl::x509::X509;
+use native_ossl::pkey::Pkey;
+
+let cert = X509::from_pem(&std::fs::read("server.crt")?)?;
+let key  = Pkey::<native_ossl::pkey::Private>::from_pem(&std::fs::read("server.key")?)?;
+
+let ctx = SslCtxBuilder::<Server>::new()?
+    .min_proto_version(TlsVersion::Tls12)?
+    .max_proto_version(TlsVersion::Tls13)?
+    .certificate(&cert)?
+    .private_key(&key)?
+    .check_private_key()?
+    // Optionally request a client certificate:
+    // .verify_client(false)   // request but not mandatory
+    // .verify_client(true)    // require
+    .build()?;
+```
+
+### Client Builder
+
+```rust
+use native_ossl::ssl::{SslCtxBuilder, Client, TlsVersion};
+
+let ctx = SslCtxBuilder::<Client>::new()?
+    .min_proto_version(TlsVersion::Tls12)?
+    .default_ca_paths()?
+    .verify_peer()
+    .verify_hostname("example.com")?
+    // Advertise HTTP/2 and HTTP/1.1 via ALPN:
+    .alpn_protos_list(&["h2", "http/1.1"])?
+    .build()?;
+```
+
+### ALPN: `alpn_protos_list` vs `alpn_protocols`
+
+`alpn_protos_list` takes a `&[&str]` and encodes the protocol names into the
+OpenSSL wire format (each name prefixed by its length as a single byte) before
+calling `SSL_CTX_set_alpn_protos`.  Protocol names longer than 255 bytes are
+rejected.
+
+`alpn_protocols` is the lower-level variant that accepts the pre-encoded wire
+format directly (e.g. `b"\x02h2\x08http/1.1"`).  Use it when you need to share
+a pre-built buffer across multiple contexts.
+
+### Hostname verification: builder vs per-connection
+
+`SslCtxBuilder::<Client>::verify_hostname("host")` sets the hostname on the
+context-level `X509_VERIFY_PARAM`.  Every `Ssl` connection derived from that
+context inherits the check automatically.
+
+When one `SslCtx` is reused across connections to **different** servers, call
+`Ssl::set_verify_hostname` on each per-connection object instead:
+
+```rust
+let ctx = SslCtxBuilder::<Client>::new()?
+    .default_ca_paths()?
+    .verify_peer()
+    .build()?;
+
+// Connection to server A
+let mut ssl_a = ctx.new_ssl()?;
+ssl_a.set_verify_hostname("a.example.com")?;
+
+// Connection to server B
+let mut ssl_b = ctx.new_ssl()?;
+ssl_b.set_verify_hostname("b.example.com")?;
+```
+
+### Builder API reference
+
+| Method | Available on | Description |
+|--------|-------------|-------------|
+| `min_proto_version(ver)` | Both | Minimum TLS version |
+| `max_proto_version(ver)` | Both | Maximum TLS version |
+| `cipher_list(list)` | Both | TLS 1.2 cipher list |
+| `ciphersuites(list)` | Both | TLS 1.3 ciphersuites |
+| `session_cache_mode(mode)` | Both | Session cache mode (`0` to disable) |
+| `alpn_protocols(bytes)` | Both | ALPN list in wire format |
+| `alpn_protos_list(names)` | Both | ALPN list from string slice |
+| `build()` | Both | Consume builder, produce `SslCtx` |
+| `certificate(cert)` | Server | Leaf certificate to present |
+| `add_chain_cert(cert)` | Server | Append intermediate CA to chain |
+| `private_key(key)` | Server | Private key for the certificate |
+| `check_private_key()` | Server | Verify cert/key consistency |
+| `verify_client(require)` | Server | Request/require client certificate |
+| `default_ca_paths()` | Client | Load system CA bundle |
+| `ca_bundle_file(path)` | Client | Load CA certificates from PEM file |
+| `ca_cert(cert)` | Client | Add one CA certificate to trust store |
+| `verify_peer()` | Client | Enable server certificate verification |
+| `verify_hostname(host)` | Client | Context-level hostname check |
+
 ## Design Notes
 
 - **`SslCtx` methods take `&self`** — the underlying C functions take `SSL_CTX*`
@@ -315,6 +417,9 @@ assert_eq!(&buf, b"ping");
   reference count, and returns an owned `SslSession` that can outlive the
   connection.  Prefer the borrow when you only need to inspect the session in
   place.
-- **No `SslBuilder`** — the builder pattern was dropped in favour of direct
-  methods on `SslCtx`. The `new_client()` / `new_server()` constructors cover the
-  common role distinction.
+- **`SslCtxBuilder` is `Send` but `!Sync`** — the builder holds an exclusive
+  `SSL_CTX*`; moving it between threads is safe, but concurrent access via `&`
+  reference is not (no `Arc` is involved).
+- **`SSL_CTX_set_alpn_protos` inverted return** — this OpenSSL function returns
+  `0` on success and non-zero on failure, opposite to most OpenSSL functions.
+  The builder checks for this correctly.

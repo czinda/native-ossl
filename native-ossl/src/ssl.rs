@@ -34,6 +34,25 @@ use native_ossl_sys as sys;
 use std::ffi::CStr;
 use std::mem::ManuallyDrop;
 
+// ── Role sealed trait and markers ─────────────────────────────────────────────
+
+mod private {
+    pub trait Sealed {}
+}
+
+/// Marker for a TLS server context builder.
+pub struct Server;
+/// Marker for a TLS client context builder.
+pub struct Client;
+
+/// Role marker for [`SslCtxBuilder`]. Sealed — cannot be implemented externally.
+pub trait Role: private::Sealed {}
+
+impl private::Sealed for Server {}
+impl private::Sealed for Client {}
+impl Role for Server {}
+impl Role for Client {}
+
 // ── TLS version ───────────────────────────────────────────────────────────────
 
 /// TLS protocol version selector.
@@ -374,6 +393,446 @@ impl SslCtx {
     }
 }
 
+// ── SslCtxBuilder ─────────────────────────────────────────────────────────────
+
+/// Fluent typestate builder for [`SslCtx`].
+///
+/// Use [`SslCtxBuilder::<Server>::new()`] or [`SslCtxBuilder::<Client>::new()`] to
+/// start the builder chain, configure via consuming methods, then call
+/// [`build()`][SslCtxBuilder::build] to obtain a fully-configured [`SslCtx`].
+///
+/// # Role separation
+///
+/// The type parameter `R` (either [`Server`] or [`Client`]) ensures that
+/// role-specific methods — e.g. [`certificate`][SslCtxBuilder::certificate] for
+/// servers, [`verify_peer`][SslCtxBuilder::verify_peer] for clients — are only
+/// available on the appropriate builder type.
+///
+/// # Example — server
+///
+/// ```rust,ignore
+/// let ctx = SslCtxBuilder::<Server>::new()?
+///     .certificate(&cert)?
+///     .private_key(&key)?
+///     .check_private_key()?
+///     .build()?;
+/// ```
+///
+/// # Example — client
+///
+/// ```rust,ignore
+/// let ctx = SslCtxBuilder::<Client>::new()?
+///     .default_ca_paths()?
+///     .verify_peer()
+///     .verify_hostname("example.com")?
+///     .alpn_protos_list(&["h2", "http/1.1"])?
+///     .build()?;
+/// ```
+// NOTE: SslCtxBuilder is Send but !Sync.
+// Send: we hold exclusive ownership of the SSL_CTX* during construction; moving
+// it to another thread is safe because no other thread can reference the pointer.
+// !Sync: sharing a &SslCtxBuilder across threads would allow concurrent mutation
+// through the raw pointer, which is not safe.  No Arc is used here intentionally.
+#[must_use = "call .build() to obtain an SslCtx"]
+pub struct SslCtxBuilder<R: Role> {
+    ptr: *mut sys::SSL_CTX,
+    _role: std::marker::PhantomData<R>,
+}
+
+// SAFETY: SslCtxBuilder holds an SSL_CTX* with exclusive ownership during
+// construction.  No other reference to the pointer exists until build() is
+// called.  Moving the builder between threads is therefore safe.
+unsafe impl<R: Role> Send for SslCtxBuilder<R> {}
+
+impl<R: Role> Drop for SslCtxBuilder<R> {
+    fn drop(&mut self) {
+        // SAFETY: ptr is non-null by constructor invariant; SSL_CTX_free is safe
+        // to call exactly once on a valid pointer.  build() uses mem::forget to
+        // prevent this drop from running when ownership is transferred to SslCtx.
+        unsafe { sys::SSL_CTX_free(self.ptr) };
+    }
+}
+
+// ── Constructors ──────────────────────────────────────────────────────────────
+
+impl SslCtxBuilder<Server> {
+    /// Create a new server TLS context builder using `TLS_server_method()`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `SSL_CTX_new` fails (e.g. OOM).
+    pub fn new() -> Result<Self, ErrorStack> {
+        // SAFETY: TLS_server_method() returns a static method pointer; SSL_CTX_new
+        // returns null on OOM — checked immediately below.
+        let ptr = unsafe { sys::SSL_CTX_new(sys::TLS_server_method()) };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(Self {
+            ptr,
+            _role: std::marker::PhantomData,
+        })
+    }
+}
+
+impl SslCtxBuilder<Client> {
+    /// Create a new client TLS context builder using `TLS_client_method()`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `SSL_CTX_new` fails (e.g. OOM).
+    pub fn new() -> Result<Self, ErrorStack> {
+        // SAFETY: TLS_client_method() returns a static method pointer; SSL_CTX_new
+        // returns null on OOM — checked immediately below.
+        let ptr = unsafe { sys::SSL_CTX_new(sys::TLS_client_method()) };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(Self {
+            ptr,
+            _role: std::marker::PhantomData,
+        })
+    }
+}
+
+// ── Shared methods (both Server and Client) ───────────────────────────────────
+
+impl<R: Role> SslCtxBuilder<R> {
+    /// Set the minimum acceptable TLS protocol version.
+    ///
+    /// Uses `SSL_CTX_ctrl` with `SSL_CTRL_SET_MIN_PROTO_VERSION` (123).
+    ///
+    /// # Errors
+    pub fn min_proto_version(self, ver: TlsVersion) -> Result<Self, ErrorStack> {
+        // SAFETY: self.ptr is valid; SSL_CTX_ctrl with code 123 sets the minimum
+        // protocol version and returns 1 on success.
+        let rc = unsafe {
+            sys::SSL_CTX_ctrl(
+                self.ptr,
+                sys::SSL_CTRL_SET_MIN_PROTO_VERSION.cast_signed(),
+                ver as i64,
+                std::ptr::null_mut(),
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Set the maximum acceptable TLS protocol version.
+    ///
+    /// Uses `SSL_CTX_ctrl` with `SSL_CTRL_SET_MAX_PROTO_VERSION` (124).
+    ///
+    /// # Errors
+    pub fn max_proto_version(self, ver: TlsVersion) -> Result<Self, ErrorStack> {
+        // SAFETY: self.ptr is valid; SSL_CTX_ctrl with code 124 sets the maximum
+        // protocol version and returns 1 on success.
+        let rc = unsafe {
+            sys::SSL_CTX_ctrl(
+                self.ptr,
+                sys::SSL_CTRL_SET_MAX_PROTO_VERSION.cast_signed(),
+                ver as i64,
+                std::ptr::null_mut(),
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Set the allowed cipher list for TLS 1.2 and below.
+    ///
+    /// `list` uses OpenSSL cipher string syntax (e.g. `c"HIGH:!aNULL:!MD5"`).
+    ///
+    /// # Errors
+    pub fn cipher_list(self, list: &CStr) -> Result<Self, ErrorStack> {
+        // SAFETY: self.ptr is valid; list is a valid NUL-terminated C string.
+        crate::ossl_call!(sys::SSL_CTX_set_cipher_list(self.ptr, list.as_ptr()))?;
+        Ok(self)
+    }
+
+    /// Set the allowed TLS 1.3 ciphersuites.
+    ///
+    /// `list` uses OpenSSL ciphersuite syntax (e.g. `c"TLS_AES_256_GCM_SHA384"`).
+    ///
+    /// # Errors
+    pub fn ciphersuites(self, list: &CStr) -> Result<Self, ErrorStack> {
+        // SAFETY: self.ptr is valid; list is a valid NUL-terminated C string.
+        crate::ossl_call!(sys::SSL_CTX_set_ciphersuites(self.ptr, list.as_ptr()))?;
+        Ok(self)
+    }
+
+    /// Configure the session cache mode.
+    ///
+    /// Pass `0` (`SSL_SESS_CACHE_OFF`) to disable caching.
+    pub fn session_cache_mode(self, mode: i64) -> Self {
+        // SAFETY: self.ptr is valid; SSL_CTX_ctrl with code 44 sets session
+        // cache mode — no error return convention, always succeeds.
+        unsafe {
+            sys::SSL_CTX_ctrl(
+                self.ptr,
+                sys::SSL_CTRL_SET_SESS_CACHE_MODE.cast_signed(),
+                mode,
+                std::ptr::null_mut(),
+            )
+        };
+        self
+    }
+
+    /// Set the ALPN protocol list in OpenSSL wire format (length-prefixed bytes).
+    ///
+    /// Example: `b"\x02h2\x08http/1.1"` advertises H2 then HTTP/1.1.
+    ///
+    /// For a string-slice convenience, use [`alpn_protos_list`][Self::alpn_protos_list].
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` on failure.
+    ///
+    /// # Note
+    ///
+    /// `SSL_CTX_set_alpn_protos` uses an **inverted** return convention:
+    /// `0` means success, non-zero means failure (opposite to most OpenSSL functions).
+    pub fn alpn_protocols(self, protocols: &[u8]) -> Result<Self, ErrorStack> {
+        // SAFETY: self.ptr is valid; SSL_CTX_set_alpn_protos copies the buffer
+        // immediately — the slice does not need to outlive this call.
+        let len = u32::try_from(protocols.len()).map_err(|_| ErrorStack::drain())?;
+        let ret = unsafe { sys::SSL_CTX_set_alpn_protos(self.ptr, protocols.as_ptr(), len) };
+        // NOTE: inverted convention — 0 is success for SSL_CTX_set_alpn_protos.
+        if ret != 0 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Set the ALPN protocol list from a slice of protocol name strings.
+    ///
+    /// Encodes `protos` into the wire-format length-prefixed byte string and
+    /// calls `SSL_CTX_set_alpn_protos`.  Protocols longer than 255 bytes are
+    /// rejected with `Err`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if any protocol name exceeds 255 bytes or if the underlying
+    /// OpenSSL call fails.
+    pub fn alpn_protos_list(self, protos: &[&str]) -> Result<Self, ErrorStack> {
+        let mut wire = Vec::new();
+        for proto in protos {
+            let len = u8::try_from(proto.len()).map_err(|_| ErrorStack::drain())?;
+            wire.push(len);
+            wire.extend_from_slice(proto.as_bytes());
+        }
+        self.alpn_protocols(&wire)
+    }
+
+    /// Consume the builder and return a configured [`SslCtx`].
+    ///
+    /// # Errors
+    ///
+    /// Currently infallible, but returns `Result` for API consistency with
+    /// potential future validation steps.
+    pub fn build(self) -> Result<SslCtx, ErrorStack> {
+        let ptr = self.ptr;
+        // Prevent Drop from calling SSL_CTX_free — SslCtx takes ownership.
+        std::mem::forget(self);
+        Ok(SslCtx { ptr })
+    }
+}
+
+// ── Server-only methods ───────────────────────────────────────────────────────
+
+impl SslCtxBuilder<Server> {
+    /// Load a certificate that will be presented to clients during the handshake.
+    ///
+    /// Wraps `SSL_CTX_use_certificate`.
+    ///
+    /// # Errors
+    pub fn certificate(self, cert: &X509) -> Result<Self, ErrorStack> {
+        // SAFETY: self.ptr is valid; cert.as_ptr() is a valid X509* for the
+        // duration of this call; SSL_CTX_use_certificate increments the X509
+        // refcount internally — no ownership transfer.
+        let rc = unsafe { sys::SSL_CTX_use_certificate(self.ptr, cert.as_ptr()) };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Append an intermediate CA certificate to the certificate chain.
+    ///
+    /// Uses `SSL_CTX_ctrl` with `SSL_CTRL_EXTRA_CHAIN_CERT` (14).  OpenSSL
+    /// takes ownership of the `X509*`, so this method calls `X509_up_ref` first
+    /// to keep `cert` alive after the call.
+    ///
+    /// # Errors
+    pub fn add_chain_cert(self, cert: &X509) -> Result<Self, ErrorStack> {
+        // SAFETY: X509_up_ref increments the refcount so that SSL_CTX_ctrl can
+        // take ownership of its own reference.  cert.as_ptr() remains valid for
+        // the caller because we only transferred the up-ref'd reference.
+        unsafe { sys::X509_up_ref(cert.as_ptr()) };
+        let rc = unsafe {
+            sys::SSL_CTX_ctrl(
+                self.ptr,
+                sys::SSL_CTRL_EXTRA_CHAIN_CERT.cast_signed(),
+                0,
+                cert.as_ptr().cast::<std::ffi::c_void>(),
+            )
+        };
+        if rc == 0 {
+            // SSL_CTX_ctrl failed; the up-ref'd X509 was not consumed — free it.
+            // SAFETY: we up-ref'd above; freeing once is correct.
+            unsafe { sys::X509_free(cert.as_ptr()) };
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Load the private key corresponding to the certificate.
+    ///
+    /// Wraps `SSL_CTX_use_PrivateKey`.
+    ///
+    /// # Errors
+    pub fn private_key(self, key: &Pkey<crate::pkey::Private>) -> Result<Self, ErrorStack> {
+        // SAFETY: self.ptr is valid; key.as_ptr() is a valid EVP_PKEY* for the
+        // duration of this call; SSL_CTX_use_PrivateKey increments the key
+        // refcount — no ownership transfer.
+        let rc = unsafe { sys::SSL_CTX_use_PrivateKey(self.ptr, key.as_ptr()) };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Verify that the loaded certificate and private key are consistent.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the key/certificate pair is invalid or not yet loaded.
+    pub fn check_private_key(self) -> Result<Self, ErrorStack> {
+        // SAFETY: self.ptr is valid and has had certificate and key loaded.
+        crate::ossl_call!(sys::SSL_CTX_check_private_key(self.ptr))?;
+        Ok(self)
+    }
+
+    /// Request (or require) a client certificate during the TLS handshake.
+    ///
+    /// When `require` is `true`, combines `SSL_VERIFY_PEER` with
+    /// `SSL_VERIFY_FAIL_IF_NO_PEER_CERT` — the handshake fails if the client
+    /// does not present a certificate.  When `false`, only `SSL_VERIFY_PEER` is
+    /// set — the client certificate is requested but not mandatory.
+    pub fn verify_client(self, require: bool) -> Self {
+        let mode = if require {
+            (sys::SSL_VERIFY_PEER | sys::SSL_VERIFY_FAIL_IF_NO_PEER_CERT).cast_signed()
+        } else {
+            sys::SSL_VERIFY_PEER.cast_signed()
+        };
+        // SAFETY: self.ptr is valid; SSL_CTX_set_verify does not fail.
+        unsafe { sys::SSL_CTX_set_verify(self.ptr, mode, None) };
+        self
+    }
+}
+
+// ── Client-only methods ───────────────────────────────────────────────────────
+
+impl SslCtxBuilder<Client> {
+    /// Load the system default CA certificate bundle for peer verification.
+    ///
+    /// Wraps `SSL_CTX_set_default_verify_paths`.
+    ///
+    /// # Errors
+    pub fn default_ca_paths(self) -> Result<Self, ErrorStack> {
+        // SAFETY: self.ptr is valid; SSL_CTX_set_default_verify_paths uses the
+        // compiled-in default paths and returns 1 on success.
+        crate::ossl_call!(sys::SSL_CTX_set_default_verify_paths(self.ptr))?;
+        Ok(self)
+    }
+
+    /// Load CA certificates from a PEM file at `path`.
+    ///
+    /// Only the CA certificate file is loaded (not a directory).
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the path contains non-UTF-8 bytes, contains a NUL byte,
+    /// or if `SSL_CTX_load_verify_locations` fails.
+    pub fn ca_bundle_file(self, path: &std::path::Path) -> Result<Self, ErrorStack> {
+        let path_cstr = std::ffi::CString::new(path.to_str().ok_or_else(ErrorStack::drain)?)
+            .map_err(|_| ErrorStack::drain())?;
+        // SAFETY: self.ptr and path_cstr are valid; second arg (cadir) is null
+        // because we supply a file only.  SSL_CTX_load_verify_locations returns
+        // 1 on success.
+        let ret = unsafe {
+            sys::SSL_CTX_load_verify_locations(self.ptr, path_cstr.as_ptr(), std::ptr::null())
+        };
+        if ret != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Add a single CA certificate to the context's trust store.
+    ///
+    /// Calls `SSL_CTX_get_cert_store` then `X509_STORE_add_cert`.
+    /// Does not transfer ownership — `cert` remains valid after this call.
+    ///
+    /// # Errors
+    pub fn ca_cert(self, cert: &X509) -> Result<Self, ErrorStack> {
+        // SAFETY: SSL_CTX_get_cert_store returns a borrowed pointer owned by the
+        // SSL_CTX — do not free it.  X509_STORE_add_cert does not take ownership
+        // of cert; the X509 refcount is unchanged.
+        let store = unsafe { sys::SSL_CTX_get_cert_store(self.ptr) };
+        if store.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let ret = unsafe { sys::X509_STORE_add_cert(store, cert.as_ptr()) };
+        if ret != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+
+    /// Enable verification of the server's certificate.
+    ///
+    /// Sets `SSL_VERIFY_PEER`.  Call after loading CA certificates so that
+    /// OpenSSL has a trust anchor.
+    pub fn verify_peer(self) -> Self {
+        // SAFETY: self.ptr is valid; SSL_CTX_set_verify does not fail.
+        unsafe { sys::SSL_CTX_set_verify(self.ptr, sys::SSL_VERIFY_PEER.cast_signed(), None) };
+        self
+    }
+
+    /// Set the expected server hostname for automatic certificate hostname
+    /// verification on all connections derived from this context.
+    ///
+    /// Uses `SSL_CTX_get0_param` to get the context-level `X509_VERIFY_PARAM`
+    /// and then `X509_VERIFY_PARAM_set1_host` to set the hostname.  All [`Ssl`]
+    /// connections created from this [`SslCtx`] inherit the hostname check.
+    ///
+    /// For per-connection overrides (e.g. one `SslCtx` shared across connections
+    /// to different servers), use [`Ssl::set_verify_hostname`] instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `hostname` contains a NUL byte or if
+    /// `X509_VERIFY_PARAM_set1_host` fails.
+    pub fn verify_hostname(self, hostname: &str) -> Result<Self, ErrorStack> {
+        let cstr = std::ffi::CString::new(hostname).map_err(|_| ErrorStack::drain())?;
+        // SAFETY: SSL_CTX_get0_param returns a borrowed pointer — do not free.
+        // X509_VERIFY_PARAM_set1_host copies the hostname string internally.
+        let param = unsafe { sys::SSL_CTX_get0_param(self.ptr) };
+        if param.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let ret = unsafe { sys::X509_VERIFY_PARAM_set1_host(param, cstr.as_ptr(), 0) };
+        if ret != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(self)
+    }
+}
+
 // ── Ssl ───────────────────────────────────────────────────────────────────────
 
 /// Per-connection TLS object (`SSL*`).
@@ -635,6 +1094,28 @@ impl Ssl {
     pub fn set_session(&mut self, session: &SslSession) -> Result<(), ErrorStack> {
         let rc = unsafe { sys::SSL_set_session(self.ptr, session.ptr) };
         if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+
+    /// Override the expected server hostname for this connection's certificate
+    /// verification.
+    ///
+    /// Use this when one [`SslCtx`] is shared across connections to different
+    /// servers and per-connection hostname checking is needed.  Wraps
+    /// `SSL_set1_host`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `hostname` contains a NUL byte or if `SSL_set1_host`
+    /// fails.
+    pub fn set_verify_hostname(&mut self, hostname: &str) -> Result<(), ErrorStack> {
+        let cstr = std::ffi::CString::new(hostname).map_err(|_| ErrorStack::drain())?;
+        // SAFETY: self.ptr is non-null (constructor invariant); cstr is valid for
+        // the duration of this call; &mut self guarantees exclusive access.
+        let ret = unsafe { sys::SSL_set1_host(self.ptr, cstr.as_ptr()) };
+        if ret != 1 {
             return Err(ErrorStack::drain());
         }
         Ok(())
@@ -1030,5 +1511,112 @@ mod tests {
         let _owned = client
             .get1_session()
             .expect("session still accessible after borrowed drop");
+    }
+
+    // ── SslCtxBuilder tests ───────────────────────────────────────────────────
+
+    #[test]
+    fn ssl_ctx_builder_server_basic() {
+        let ctx = SslCtxBuilder::<Server>::new().unwrap().build().unwrap();
+        // Verify that the resulting SslCtx can create an SSL object.
+        ctx.new_ssl().unwrap();
+    }
+
+    #[test]
+    fn ssl_ctx_builder_client_basic() {
+        let ctx = SslCtxBuilder::<Client>::new().unwrap().build().unwrap();
+        ctx.new_ssl().unwrap();
+    }
+
+    #[test]
+    fn ssl_ctx_builder_client_cipher_list() {
+        let ctx = SslCtxBuilder::<Client>::new()
+            .unwrap()
+            .cipher_list(c"HIGH:!aNULL")
+            .unwrap()
+            .build()
+            .unwrap();
+        ctx.new_ssl().unwrap();
+    }
+
+    #[test]
+    fn ssl_ctx_builder_client_alpn_protos_list() {
+        let ctx = SslCtxBuilder::<Client>::new()
+            .unwrap()
+            .alpn_protos_list(&["h2", "http/1.1"])
+            .unwrap()
+            .build()
+            .unwrap();
+        ctx.new_ssl().unwrap();
+    }
+
+    #[test]
+    fn ssl_ctx_builder_client_default_ca_paths() {
+        let ctx = SslCtxBuilder::<Client>::new()
+            .unwrap()
+            .default_ca_paths()
+            .unwrap()
+            .verify_peer()
+            .build()
+            .unwrap();
+        ctx.new_ssl().unwrap();
+    }
+
+    #[test]
+    fn ssl_ctx_builder_client_verify_hostname() {
+        let ctx = SslCtxBuilder::<Client>::new()
+            .unwrap()
+            .verify_hostname("example.com")
+            .unwrap()
+            .build()
+            .unwrap();
+        ctx.new_ssl().unwrap();
+    }
+
+    #[test]
+    fn ssl_ctx_builder_server_with_cert_key() {
+        let (priv_key, pub_key) = make_ed25519_key();
+        let cert = make_self_signed_cert(&priv_key, &pub_key);
+
+        let ctx = SslCtxBuilder::<Server>::new()
+            .unwrap()
+            .certificate(&cert)
+            .unwrap()
+            .private_key(&priv_key)
+            .unwrap()
+            .check_private_key()
+            .unwrap()
+            .build()
+            .unwrap();
+
+        // Verify the resulting context can participate in a handshake.
+        let client_ctx = SslCtx::new_client().unwrap();
+        client_ctx.set_verify(SslVerifyMode::NONE);
+        client_ctx.disable_session_cache();
+
+        let server_ssl = ctx.new_ssl().unwrap();
+        let client_ssl = client_ctx.new_ssl().unwrap();
+        do_handshake_pair(client_ssl, server_ssl).expect("builder server handshake failed");
+    }
+
+    #[test]
+    fn ssl_set_verify_hostname_per_connection() {
+        // Verify that Ssl::set_verify_hostname does not error on a valid hostname.
+        let ctx = SslCtx::new_client().unwrap();
+        let mut ssl = ctx.new_ssl().unwrap();
+        ssl.set_verify_hostname("example.com").unwrap();
+    }
+
+    #[test]
+    fn ssl_ctx_builder_server_proto_versions() {
+        let ctx = SslCtxBuilder::<Server>::new()
+            .unwrap()
+            .min_proto_version(TlsVersion::Tls12)
+            .unwrap()
+            .max_proto_version(TlsVersion::Tls13)
+            .unwrap()
+            .build()
+            .unwrap();
+        ctx.new_ssl().unwrap();
     }
 }

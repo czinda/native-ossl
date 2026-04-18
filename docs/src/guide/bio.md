@@ -25,6 +25,14 @@ impl Bio {
     /// Write buf; returns bytes written.
     pub fn write(&mut self, buf: &[u8]) -> Result<usize, ErrorStack>;
 
+    // ── Read buffer inspection ───────────────────────────────────────────────
+
+    /// Number of bytes available for reading (BIO_CTRL_PENDING).
+    pub fn pending(&self) -> usize;
+
+    /// Number of bytes pending in the write buffer (BIO_CTRL_WPENDING).
+    pub fn wpending(&self) -> usize;
+
     // ── Chain management ─────────────────────────────────────────────────────
 
     /// Append `next` after `self`; takes ownership of `next`.

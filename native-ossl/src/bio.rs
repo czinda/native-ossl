@@ -348,6 +348,54 @@ impl Bio {
         }
     }
 
+    /// Return the number of bytes available for reading from the BIO.
+    ///
+    /// Corresponds to the `BIO_pending` C macro, implemented via
+    /// `BIO_ctrl(b, BIO_CTRL_PENDING, 0, NULL)`.
+    ///
+    /// For a mem BIO this is the number of unread bytes in the buffer.
+    /// For other BIO types the value is type-specific.
+    #[must_use]
+    pub fn pending(&self) -> usize {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant; never stores null)
+        // - BIO_ctrl with BIO_CTRL_PENDING=10 is a read-only query; &self is sufficient
+        // - no aliasing concern: &self ensures no concurrent mutation
+        let n = unsafe {
+            sys::BIO_ctrl(
+                self.ptr,
+                10, // BIO_CTRL_PENDING
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        usize::try_from(n).unwrap_or(0)
+    }
+
+    /// Return the number of bytes still to be written (pending in the write buffer).
+    ///
+    /// Corresponds to the `BIO_wpending` C macro, implemented via
+    /// `BIO_ctrl(b, BIO_CTRL_WPENDING, 0, NULL)`.
+    ///
+    /// For most BIO types this is 0 (writes are synchronous). For filter
+    /// BIOs it reflects bytes buffered but not yet flushed downstream.
+    #[must_use]
+    pub fn wpending(&self) -> usize {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant; never stores null)
+        // - BIO_ctrl with BIO_CTRL_WPENDING=13 is a read-only query; &self is sufficient
+        // - no aliasing concern: &self ensures no concurrent mutation
+        let n = unsafe {
+            sys::BIO_ctrl(
+                self.ptr,
+                13, // BIO_CTRL_WPENDING
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        usize::try_from(n).unwrap_or(0)
+    }
+
     /// Search the chain for the first BIO of the given `bio_type`.
     ///
     /// `bio_type` is one of the `BIO_TYPE_*` integer constants from OpenSSL
@@ -513,6 +561,30 @@ mod tests {
         let nread = bio.read_ex(&mut buf).unwrap();
         assert_eq!(nread, payload.len());
         assert_eq!(&buf[..nread], payload);
+    }
+
+    #[test]
+    fn bio_pending_on_mem_bio() {
+        // Write known bytes into a mem BIO; pending() must return the byte count.
+        // SAFETY: BIO_new / BIO_s_mem create a valid mem BIO.
+        let raw = unsafe { sys::BIO_new(sys::BIO_s_mem()) };
+        assert!(!raw.is_null());
+        let mut bio = unsafe { Bio::from_ptr_owned(raw) };
+
+        let payload = b"hello, pending";
+        bio.write(payload).unwrap();
+
+        // pending() should equal the number of unread bytes.
+        assert_eq!(bio.pending(), payload.len());
+
+        // wpending() for a mem BIO is 0 (synchronous writes).
+        assert_eq!(bio.wpending(), 0);
+
+        // After reading all bytes, pending() should drop to 0.
+        let mut buf = vec![0u8; payload.len()];
+        let n = bio.read(&mut buf).unwrap();
+        assert_eq!(n, payload.len());
+        assert_eq!(bio.pending(), 0);
     }
 
     #[test]

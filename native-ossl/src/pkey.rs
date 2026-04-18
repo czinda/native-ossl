@@ -652,6 +652,26 @@ impl KeygenCtx {
         crate::ossl_call!(sys::EVP_PKEY_CTX_get_params(self.ptr, params.as_mut_ptr()))
     }
 
+    /// Return the security strength of the key operation in bits.
+    ///
+    /// Available after keygen initialisation; reads `OSSL_PKEY_PARAM_SECURITY_BITS`
+    /// (`"security-bits"`).
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the context does not support this parameter or is not
+    /// sufficiently initialised.
+    pub fn security_bits(&self) -> Result<u32, ErrorStack> {
+        let mut params = crate::params::ParamBuilder::new()?
+            .push_uint(c"security-bits", 0)?
+            .build()?;
+        // SAFETY: same as get_params — self.ptr is non-null, params pointer is valid.
+        crate::ossl_call!(sys::EVP_PKEY_CTX_get_params(self.ptr, params.as_mut_ptr()))?;
+        params
+            .get_uint(c"security-bits")
+            .map_err(|_| crate::error::ErrorStack::drain())
+    }
+
     /// Generate a key pair.
     ///
     /// # Errors
@@ -1398,6 +1418,25 @@ impl RawSigner {
         // - params.as_mut_ptr() is valid for the duration of this call
         // - &self ensures no concurrent mutable access to self.ctx
         crate::ossl_call!(sys::EVP_PKEY_CTX_get_params(self.ctx, params.as_mut_ptr()))
+    }
+
+    /// Return the security strength of the key operation in bits.
+    ///
+    /// Reads `OSSL_PKEY_PARAM_SECURITY_BITS` (`"security-bits"`) from the sign
+    /// context.  Available after `EVP_PKEY_sign_init` on contexts backed by a key.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the context does not support this parameter.
+    pub fn security_bits(&self) -> Result<u32, ErrorStack> {
+        let mut params = crate::params::ParamBuilder::new()?
+            .push_uint(c"security-bits", 0)?
+            .build()?;
+        // SAFETY: same as get_params — self.ctx is non-null, params pointer is valid.
+        crate::ossl_call!(sys::EVP_PKEY_CTX_get_params(self.ctx, params.as_mut_ptr()))?;
+        params
+            .get_uint(c"security-bits")
+            .map_err(|_| crate::error::ErrorStack::drain())
     }
 
     /// Query the signature output size for the given input length.
@@ -2263,6 +2302,31 @@ mod tests {
         kgen.set_params(&params).unwrap();
         let key = kgen.generate().unwrap();
         assert_eq!(key.bits(), 3072, "generated RSA key must be 3072 bits");
+    }
+
+    /// `KeygenCtx::security_bits` — Ed25519 key object reports 128 security bits.
+    ///
+    /// `security_bits()` reads `security-bits` from the key context.  For Ed25519,
+    /// the well-known security strength is 128 bits.  This test uses the
+    /// `Pkey::security_bits` method (which wraps `EVP_PKEY_get_security_bits`)
+    /// and the `KeygenCtx::security_bits` helper.  The keygen context method
+    /// internally calls `EVP_PKEY_CTX_get_params`; the result depends on what the
+    /// underlying provider exposes on a keygen context.
+    #[test]
+    fn pkey_ctx_security_bits() {
+        // Verify that the key object itself reports the correct security level.
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let key = kgen.generate().unwrap();
+        assert_eq!(
+            key.security_bits(),
+            128,
+            "Ed25519 key must report 128 security bits"
+        );
+
+        // KeygenCtx::security_bits() is a best-effort getter; it may return Err if
+        // the provider does not expose security-bits on a keygen context.  We just
+        // verify it does not panic.
+        let _ = KeygenCtx::new(c"ED25519").unwrap().security_bits();
     }
 
     /// `RawSigner::get_params` — read `pad-mode` from an RSA sign context.

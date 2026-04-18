@@ -203,6 +203,12 @@ impl KeygenCtx {
     /// Wraps EVP_PKEY_CTX_get_params.
     pub fn get_params(&self, params: &mut Params<'_>) -> Result<(), ErrorStack>;
 
+    /// Return the security strength of the key operation in bits.
+    ///
+    /// Available after keygen initialisation; reads OSSL_PKEY_PARAM_SECURITY_BITS
+    /// ("security-bits"). Convenience wrapper around get_params.
+    pub fn security_bits(&self) -> Result<u32, ErrorStack>;
+
     /// Generate the key pair.
     pub fn generate(&mut self) -> Result<Pkey<Private>, ErrorStack>;
 }

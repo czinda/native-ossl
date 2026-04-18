@@ -60,6 +60,9 @@ impl MacCtx {
     /// Block size of the underlying MAC algorithm in bytes. Returns `0` before `init`.
     pub fn block_size(&self) -> usize;
 
+    /// Return the algorithm descriptor for this context (independent ownership).
+    pub fn alg(&self) -> Option<MacAlg>;
+
     /// Fork the current mid-stream state into a new independent context.
     pub fn fork(&self) -> Result<MacCtx, ErrorStack>;
 }
@@ -218,3 +221,7 @@ fork.finish(&mut mac_b)?;
 - **`block_size()` before `init`** — `EVP_MAC_CTX_get_block_size` returns `0` when the
   sub-algorithm (e.g. the digest for HMAC) has not yet been set via `init`. Always call
   `init` before reading `block_size()` for HMAC/CMAC contexts.
+- **`alg()` ownership** — `EVP_MAC_CTX_get0_mac` returns a borrowed pointer; `alg()`
+  immediately calls `EVP_MAC_up_ref` so the returned `MacAlg` owns its own reference
+  and may outlive the `MacCtx`. This is the same `get0` + `up_ref` pattern used by
+  `DigestCtx::alg()`.

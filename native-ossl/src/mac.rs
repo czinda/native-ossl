@@ -188,6 +188,31 @@ impl MacCtx {
         unsafe { sys::EVP_MAC_CTX_get_block_size(self.ptr) }
     }
 
+    /// Return the algorithm descriptor associated with this context.
+    ///
+    /// Bumps the algorithm's reference count so the returned [`MacAlg`] is
+    /// independently owned and may outlive the context.
+    ///
+    /// Returns `None` if no algorithm is associated (e.g. context was just
+    /// allocated but not yet bound to an algorithm).
+    #[must_use]
+    pub fn alg(&self) -> Option<MacAlg> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - EVP_MAC_CTX_get0_mac returns a borrowed EVP_MAC* valid for the
+        //   lifetime of the context; we immediately bump its refcount so the
+        //   returned MacAlg owns an independent reference
+        // - &self ensures the context is not mutated while we read it
+        let ptr = unsafe { sys::EVP_MAC_CTX_get0_mac(self.ptr) };
+        if ptr.is_null() {
+            return None;
+        }
+        // SAFETY: ptr is non-null (checked above); EVP_MAC_up_ref only
+        // increments an atomic refcount — it does not mutate algorithm data
+        unsafe { sys::EVP_MAC_up_ref(ptr) };
+        Some(MacAlg { ptr, lib_ctx: None })
+    }
+
     /// Fork the current mid-stream state into a new context (`EVP_MAC_CTX_dup`).
     ///
     /// Named `fork` (not `clone`) to signal this is a potentially expensive deep copy.
@@ -452,6 +477,25 @@ mod tests {
         ctx.init(&[0u8; 64], Some(&params)).unwrap();
         // SHA-512 uses 1024-bit (128-byte) blocks.
         assert_eq!(ctx.block_size(), 128);
+    }
+
+    #[test]
+    fn mac_ctx_alg_returns_hmac_name() {
+        let alg = MacAlg::fetch(c"HMAC", None).unwrap();
+        let ctx = MacCtx::new(&alg).unwrap();
+        let retrieved = ctx.alg().expect("alg() should return Some after new()");
+        assert_eq!(retrieved.name().to_bytes(), b"HMAC");
+    }
+
+    #[test]
+    fn mac_ctx_alg_outlives_context() {
+        let alg = MacAlg::fetch(c"HMAC", None).unwrap();
+        let ctx = MacCtx::new(&alg).unwrap();
+        let retrieved = ctx.alg().unwrap();
+        // Drop ctx; retrieved should still be valid (independent refcount).
+        drop(ctx);
+        assert_eq!(retrieved.name().to_bytes(), b"HMAC");
+        drop(retrieved);
     }
 
     /// `MacCtx::fork` mid-stream — two different suffixes produce different MACs.

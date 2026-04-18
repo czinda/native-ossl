@@ -13,17 +13,17 @@ OpenSSL concept: algorithm descriptors, stateful contexts, key objects.
 |--------|-------|
 | `error` | `ErrorStack` — full OpenSSL error queue on failure |
 | `lib_ctx` | `LibCtx`, `Provider` — isolated library contexts |
-| `params` | `ParamBuilder`, `Params` — typed `OSSL_PARAM` arrays |
-| `digest` | `DigestAlg`, `DigestCtx` |
+| `params` | `ParamBuilder`, `Params` — typed `OSSL_PARAM` arrays with in-place setters |
+| `digest` | `DigestAlg`, `DigestCtx` — including mid-stream context fork and checkpoint serialization |
 | `cipher` | `CipherAlg`, `CipherCtx<Dir>`, `AeadEncryptCtx`, `AeadDecryptCtx` |
 | `mac` | `MacAlg`, `MacCtx`, `HmacCtx`, `CmacCtx` |
 | `rand` | `Rand`, `RandAlg`, `RandCtx` |
 | `pkey` | `Pkey<T>`, `KeygenCtx`, `Signer`, `Verifier`, `RawSigner`, `RawVerifier`, `MessageSigner`, `MessageVerifier`, `DeriveCtx`, `PkeyEncryptCtx`, `PkeyDecryptCtx`, `EncapCtx`, `DecapCtx` |
 | `kdf` | `HkdfBuilder`, `Pbkdf2Builder`, `ScryptBuilder`, `SshkdfBuilder`, `KbkdfBuilder` |
-| `x509` | `X509`, `X509Builder`, `X509Store`, `X509StoreCtx`, `X509Crl` |
+| `x509` | `X509`, `X509Builder`, `X509Store`, `X509StoreCtx`, `X509Crl`, `SignatureInfo` |
 | `pkcs12` | `Pkcs12` |
 | `ocsp` | `OcspCertId`, `OcspRequest`, `OcspResponse`, `OcspBasicResp` |
-| `ssl` | `SslCtx`, `Ssl`, `SslSession` |
+| `ssl` | `SslCtx`, `SslCtxBuilder<R>`, `Ssl`, `SslSession`, `BorrowedSslSession`, `HostnameFlags` |
 | `fips` | `fips::is_running` |
 | `util` | `SecretBuf` — `OPENSSL_cleanse`-on-drop buffer |
 
@@ -107,6 +107,35 @@ let sig = key.sign_oneshot(message)?;
 key.verify_oneshot(&sig, message)?;
 ```
 
+### TLS client (fluent builder)
+
+```rust
+use native_ossl::ssl::{SslCtxBuilder, Client, TlsVersion, HostnameFlags};
+
+let ctx = SslCtxBuilder::<Client>::new()?
+    .min_proto_version(TlsVersion::Tls12)?
+    .default_ca_paths()?
+    .verify_peer()
+    .verify_hostname("example.com")?
+    .verify_hostname_flags(HostnameFlags::NO_PARTIAL_WILDCARDS)?
+    .build()?;
+
+let mut ssl = ctx.new_ssl()?;
+ssl.set_connect_state();
+ssl.connect()?;
+```
+
+### Inspect certificate signature algorithm
+
+```rust
+use native_ossl::x509::X509;
+
+let cert = X509::from_pem(&std::fs::read("cert.pem")?)?;
+let info = cert.signature_info()?;
+// info.md_nid, info.pk_nid, info.security_bits
+println!("pk_nid={} md_nid={} bits={}", info.pk_nid, info.md_nid, info.security_bits);
+```
+
 ## Cargo features
 
 | Feature | Default | Effect |
@@ -125,7 +154,7 @@ activates the appropriate `#[cfg(...)]` gates. No manual flags are needed.
 |----------|---------|------|
 | `ossl320` | 3.2.0 | `MessageSigner`, `MessageVerifier`, `EncapCtx`, `DecapCtx`, `GlobalRandCtx` |
 | `ossl350` | 3.5.0 | `SshkdfBuilder`, `KbkdfBuilder` |
-| `ossl400` | 4.0.0 | `DigestCtx::serialize` / `deserialize` |
+| `ossl_v400` | 4.0.0 | `DigestCtx::serialize` / `deserialize` |
 | `ossl_slhdsa` | — | SLH-DSA key operations |
 | `ossl_mldsa` | — | ML-DSA key operations |
 | `ossl_mlkem` | — | ML-KEM encapsulate / decapsulate |

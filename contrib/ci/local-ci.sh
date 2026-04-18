@@ -308,13 +308,15 @@ job_test() {
     fi
 
     echo "Running full test suite…"
-    cargo test --workspace --all-targets
-    cargo build -p native-ossl --examples
-    for atest in `cargo run -p native-ossl --color never --example 2>&1 |grep -E '^   '` ; do
+    # Use explicit || return so failures propagate even when called from an `if`
+    # statement (which suppresses set -e for the entire function body).
+    cargo test --workspace --all-targets || return 1
+    cargo build -p native-ossl --examples || return 1
+    for atest in $(cargo run -p native-ossl --color never --example 2>&1 | grep -E '^   ') ; do
         echo
         echo "Running example '$atest':"
         echo "------------------------"
-        cargo run -p native-ossl --example "$atest" -- --no-capture
+        cargo run -p native-ossl --example "$atest" -- --no-capture || return 1
     done
 }
 

@@ -718,21 +718,21 @@ mod tests {
             ctx.generate().expect("generate")
         };
 
-        // Build a query array for the public exponent ("e").
-        // Before get_params, the element is unpopulated: was_modified returns false.
+        // Query "bits" (key size as uint) — a uint param avoids the BN type
+        // mismatch that octet_slice causes for BN params like "e" or "n".
         let mut query = ParamBuilder::new()
             .unwrap()
-            .push_octet_slice(c"e", &[])
+            .push_uint(c"bits", 0)
             .unwrap()
             .build()
             .unwrap();
 
-        assert!(!query.was_modified(c"e"), "not yet modified");
+        assert!(!query.was_modified(c"bits"), "not yet modified");
 
         // After get_params, OpenSSL fills the element: was_modified returns true.
         key.get_params(&mut query).expect("get_params");
         assert!(
-            query.was_modified(c"e"),
+            query.was_modified(c"bits"),
             "should be modified after get_params"
         );
 

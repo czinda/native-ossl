@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.3] — 2026-04-18
+
+### Added
+
+- Expand SSL/TLS FFI coverage: ALPN negotiation, certificate-store access,
+  hostname verification, and `SSL_CTRL` constants needed by the new
+  `SslCtxBuilder` in `native-ossl`.
+- Bind `X509_get_signature_info`, `X509_NAME_oneline`, `OBJ_nid2sn`,
+  `OBJ_nid2ln` for the new X.509 inspection APIs.
+- Bind `EVP_PKEY_get_default_digest_name` for hash-on-sign algorithm
+  detection.
+- Bind `EVP_RAND_CTX_set_params`, `EVP_KDF_CTX_get_kdf_size`, and
+  `EVP_KDF_CTX_get_params` supporting the new KDF and RAND parameter APIs.
+
 ## [0.1.2] — 2026-04-17
 
 ### Added
@@ -34,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cfg flags: `ossl320` (OpenSSL 3.2+), `ossl_v400` (OpenSSL 4.0+)
 - `fips-provider` feature flag for non-public OpenSSL headers required to implement a FIPS provider (vtable access, internal self-test APIs); not needed for code that merely runs in FIPS mode
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.1...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.3...HEAD
+[0.1.3]: https://codeberg.org/abbra/native-ossl/compare/v0.1.2...v0.1.3
+[0.1.2]: https://codeberg.org/abbra/native-ossl/compare/v0.1.1...v0.1.2
 [0.1.1]: https://codeberg.org/abbra/native-ossl/compare/v0.1.0...v0.1.1
 [0.1.0]: https://codeberg.org/abbra/native-ossl/releases/tag/v0.1.0

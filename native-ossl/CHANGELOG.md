@@ -8,6 +8,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.3] — 2026-04-18
+
+### Added
+
+- `SslCtxBuilder<R>` typestate builder for TLS contexts, replacing the bare
+  `SslCtx` constructor with a fluent, compile-time-checked configuration API.
+  Includes hostname verification flags and access to the current session and
+  peer certificate chain.
+- Full BIO I/O and chain API: read, write, chain push/pop ownership, chain
+  traversal, and pending-byte counts.
+- Richer X.509 inspection: signature algorithm info, serial number bytes,
+  public key type and size, raw DER extension extraction, ASN.1 time
+  conversion to `tm`, and human-readable name formatting via `to_oneline`.
+  NID lookups by short name and text now cover both directions
+  (NID→name and name→NID).
+- OCSP construction: bare constructors for `OcspBasicResp`, `OcspCertId`, and
+  `OcspResponse`; response lookup via `get_response` / `find_response`.
+- `X509Crl::new` and `X509Crl::new_in` constructors for building CRLs
+  programmatically.
+- Asymmetric key improvements: DER serialisation for legacy private keys and
+  SubjectPublicKeyInfo, `default_digest_name` for detecting which hash an
+  algorithm supplies internally, `security_bits` estimate, and
+  `set_params`/`get_params` on `PkeyCtx` for provider-specific knobs.
+- Parameter context improvements in `KdfCtx` (size, get/set params),
+  `CipherCtx` (AEAD tag length, key length, IV length), and `MacCtx` (block
+  size, associated algorithm).
+- `Params` usability: in-place value setters, `get_long`, and `was_modified`
+  to check whether a provider filled in a requested parameter.
+- `RandCtx`: `set_params`, `primary` (the global primary DRBG), and
+  `params_strength` on algorithm descriptors.
+- `DigestCtx::serialize`/`deserialize` for checkpointing a hash context
+  mid-stream (OpenSSL 4.0+); `DigestCtx::alg` to retrieve the associated
+  algorithm object.
+- `Pkcs12::new` bare constructor for building PKCS#12 bundles from scratch.
+
 ## [0.1.2] — 2026-04-17
 
 ### Added
@@ -63,6 +98,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cfg flags forwarded from `native-ossl-sys`: `ossl320`, `ossl_v400`, and PQC algorithm flags (`ossl_mlkem`, `ossl_mldsa`, `ossl_slhdsa`)
 - `fips-provider` feature flag (enables internal FIPS provider APIs from `native-ossl-sys`)
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.1...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.3...HEAD
+[0.1.3]: https://codeberg.org/abbra/native-ossl/compare/v0.1.2...v0.1.3
+[0.1.2]: https://codeberg.org/abbra/native-ossl/compare/v0.1.1...v0.1.2
 [0.1.1]: https://codeberg.org/abbra/native-ossl/compare/v0.1.0...v0.1.1
 [0.1.0]: https://codeberg.org/abbra/native-ossl/releases/tag/v0.1.0

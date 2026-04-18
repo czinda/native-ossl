@@ -1081,6 +1081,48 @@ impl X509Crl {
         X509Crl { ptr }
     }
 
+    /// Allocate a new, empty `X509_CRL` structure.
+    ///
+    /// The returned CRL has no fields set. Use this when constructing a CRL
+    /// programmatically before populating its fields via the OpenSSL API.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if OpenSSL cannot allocate the structure.
+    pub fn new() -> Result<Self, ErrorStack> {
+        // SAFETY:
+        // - X509_CRL_new() takes no arguments and returns a new heap allocation
+        // - the returned pointer is non-null on success; null on allocation failure
+        // - ownership is fully transferred to this X509Crl value
+        let ptr = unsafe { sys::X509_CRL_new() };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(unsafe { Self::from_ptr(ptr) })
+    }
+
+    /// Allocate a new, empty `X509_CRL` structure bound to a library context.
+    ///
+    /// Equivalent to `X509_CRL_new_ex(ctx, NULL)`. The CRL will use providers
+    /// from `ctx` for any cryptographic operations performed on it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if OpenSSL cannot allocate the structure.
+    pub fn new_in(ctx: &std::sync::Arc<crate::lib_ctx::LibCtx>) -> Result<Self, ErrorStack> {
+        // SAFETY:
+        // - ctx.as_ptr() is non-null (LibCtx invariant)
+        // - propq is NULL, which is valid (no property query)
+        // - the returned pointer is non-null on success; null on allocation failure
+        // - ownership is fully transferred to this X509Crl value
+        // - ctx borrow covers the duration of this call; no aliasing of the OSSL_LIB_CTX*
+        let ptr = unsafe { sys::X509_CRL_new_ex(ctx.as_ptr(), std::ptr::null()) };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(unsafe { Self::from_ptr(ptr) })
+    }
+
     /// Load a CRL from PEM bytes.
     ///
     /// # Errors
@@ -1506,6 +1548,27 @@ mod tests {
     }
 
     // ── X509Crl tests ────────────────────────────────────────────────────────
+
+    #[test]
+    fn x509crl_new_roundtrip() {
+        // Allocate an empty CRL and verify it can be DER-serialised without panic.
+        // (The DER of an empty/incomplete CRL may fail to encode a valid structure,
+        // so we only assert that the call itself does not panic or crash.)
+        let crl = X509Crl::new().expect("X509_CRL_new should succeed");
+        // The CRL has no fields set; to_der may return Err (invalid ASN.1 state),
+        // but must not panic or abort.
+        let _result = crl.to_der();
+        drop(crl);
+    }
+
+    #[test]
+    fn x509crl_new_in_roundtrip() {
+        use std::sync::Arc;
+        let ctx = Arc::new(crate::lib_ctx::LibCtx::new().expect("LibCtx::new should succeed"));
+        let crl = X509Crl::new_in(&ctx).expect("X509_CRL_new_ex should succeed");
+        let _result = crl.to_der();
+        drop(crl);
+    }
 
     // A minimal CRL signed by an RSA/SHA-256 CA (generated via the openssl CLI).
     const TEST_CRL_PEM: &[u8] = b"\

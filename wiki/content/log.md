@@ -1,0 +1,24 @@
+# Wiki Ingest Log
+
+Append-only record of ingests, queries, and updates.
+
+<!-- wiki-ingest appends entries here -->
+
+## [2026-04-18] wrap | OBJ_nid2sn + OBJ_nid2ln → nid_to_short/long_name (PR #7)
+
+- Pages updated: [[topics/priority-gaps]], [[topics/sigalg-determination]], [[concepts/provider-key-nid-comparison]]
+- Key finding: `OBJ_nid2sn` was already FFI-bound and used internally; exposing it as `nid_to_short_name` closes the critical gap in the provider-aware `EVP_PKEY_is_a` pattern. `OBJ_nid2ln` newly bound and exposed as `nid_to_long_name`. Both return `&'static CStr` — no allocation, pointer into OpenSSL's static OBJ table.
+
+## [2026-04-18] ingest | Provider-based Key NID Comparison — OpenSSL upstream notes
+
+- Summary page: [[sources/provider-nid-comparison-2026-04-18]]
+- Pages created: [[concepts/provider-key-nid-comparison]], [[topics/sigalg-determination]]
+- Pages updated: [[topics/priority-gaps]], [[index.md]]
+- Key finding: `EVP_PKEY_get_base_id()` silently returns 0 for all provider-based keys (ML-DSA, ML-KEM, SLH-DSA); the correct comparison is `EVP_PKEY_is_a(pkey, OBJ_nid2sn(nid))` — the just-wrapped `X509::public_key_is_a` is already the right API, but `OBJ_nid2sn` (NID→name) and `X509_get_signature_info` are still missing and needed for the full digest-determination procedure.
+
+## [2026-04-18] ingest | OpenSSL ↔ native-ossl API Gap Report
+
+- Summary page: [[sources/gap-report-2026-04-18]]
+- Pages created: [[topics/coverage-overview]], [[topics/priority-gaps]]
+- Pages updated: [[index.md]]
+- Key finding: 61 functions are bound in `native-ossl-sys` but have no idiomatic Rust wrapper — BIO (7), X.509 (7), and OCSP (6) are the largest clusters; these are the highest-value contribution targets since the FFI plumbing already exists.

@@ -89,6 +89,40 @@ impl SslVerifyMode {
     }
 }
 
+// ── Hostname verification flags ───────────────────────────────────────────────
+
+/// Flags controlling hostname verification behaviour during certificate checks.
+///
+/// Passed to [`SslCtxBuilder::<Client>::verify_hostname_flags`].
+/// Combine flags using [`HostnameFlags::or`].
+///
+/// These map directly to the `X509_CHECK_FLAG_*` constants defined in
+/// `<openssl/x509_vfy.h>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HostnameFlags(u32);
+
+impl HostnameFlags {
+    /// No special hostname flags (default OpenSSL behaviour).
+    pub const NONE: Self = Self(0);
+
+    /// Disallow partial wildcards like `*.example.*` — only single trailing-label
+    /// wildcards such as `*.example.com` are permitted.
+    ///
+    /// Maps to `X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS` (`0x4`).
+    pub const NO_PARTIAL_WILDCARDS: Self = Self(0x4);
+
+    /// Allow wildcards to match multiple labels (e.g. `*.foo.example.com`).
+    ///
+    /// Maps to `X509_CHECK_FLAG_MULTI_LABEL_WILDCARDS` (`0x8`).
+    pub const MULTI_LABEL_WILDCARDS: Self = Self(0x8);
+
+    /// Combine two flag values with bitwise OR.
+    #[must_use]
+    pub fn or(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
 // ── SSL I/O error ─────────────────────────────────────────────────────────────
 
 /// Error returned by non-blocking SSL I/O operations.
@@ -829,6 +863,31 @@ impl SslCtxBuilder<Client> {
         if ret != 1 {
             return Err(ErrorStack::drain());
         }
+        Ok(self)
+    }
+
+    /// Set hostname verification flags on this context.
+    ///
+    /// Applied to every connection derived from this context.  Typically called
+    /// after [`verify_hostname`][Self::verify_hostname] to refine how wildcard
+    /// certificates are matched.
+    ///
+    /// Uses `SSL_CTX_get0_param` to obtain the context-level
+    /// `X509_VERIFY_PARAM`, then calls `X509_VERIFY_PARAM_set_hostflags`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `SSL_CTX_get0_param` returns a null pointer (should
+    /// not happen for a freshly created context).
+    pub fn verify_hostname_flags(self, flags: HostnameFlags) -> Result<Self, ErrorStack> {
+        // SAFETY: SSL_CTX_get0_param returns a borrowed pointer owned by the
+        // SSL_CTX — do not free it.  X509_VERIFY_PARAM_set_hostflags is void
+        // and always succeeds.
+        let param = unsafe { sys::SSL_CTX_get0_param(self.ptr) };
+        if param.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        unsafe { sys::X509_VERIFY_PARAM_set_hostflags(param, flags.0) };
         Ok(self)
     }
 }
@@ -1719,6 +1778,18 @@ mod tests {
             .min_proto_version(TlsVersion::Tls12)
             .unwrap()
             .max_proto_version(TlsVersion::Tls13)
+            .unwrap()
+            .build()
+            .unwrap();
+        ctx.new_ssl().unwrap();
+    }
+
+    #[test]
+    fn ssl_ctx_builder_verify_hostname_flags_no_partial_wildcards() {
+        // Verify that setting HostnameFlags::NO_PARTIAL_WILDCARDS does not error.
+        let ctx = SslCtxBuilder::<Client>::new()
+            .unwrap()
+            .verify_hostname_flags(HostnameFlags::NO_PARTIAL_WILDCARDS)
             .unwrap()
             .build()
             .unwrap();

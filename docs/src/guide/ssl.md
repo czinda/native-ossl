@@ -326,13 +326,15 @@ let ctx = SslCtxBuilder::<Server>::new()?
 ### Client Builder
 
 ```rust
-use native_ossl::ssl::{SslCtxBuilder, Client, TlsVersion};
+use native_ossl::ssl::{SslCtxBuilder, Client, TlsVersion, HostnameFlags};
 
 let ctx = SslCtxBuilder::<Client>::new()?
     .min_proto_version(TlsVersion::Tls12)?
     .default_ca_paths()?
     .verify_peer()
     .verify_hostname("example.com")?
+    // Restrict wildcard matching — no partial wildcards like *.example.*:
+    .verify_hostname_flags(HostnameFlags::NO_PARTIAL_WILDCARDS)?
     // Advertise HTTP/2 and HTTP/1.1 via ALPN:
     .alpn_protos_list(&["h2", "http/1.1"])?
     .build()?;
@@ -373,6 +375,39 @@ let mut ssl_b = ctx.new_ssl()?;
 ssl_b.set_verify_hostname("b.example.com")?;
 ```
 
+### Wildcard control with `verify_hostname_flags`
+
+`verify_hostname_flags` fine-tunes how wildcard certificates are matched.
+It is typically called **after** `verify_hostname` and applies to all connections
+derived from the context.
+
+```rust
+use native_ossl::ssl::{SslCtxBuilder, Client, HostnameFlags};
+
+let ctx = SslCtxBuilder::<Client>::new()?
+    .default_ca_paths()?
+    .verify_peer()
+    .verify_hostname("example.com")?
+    // Disallow *.example.* style multi-label wildcards.
+    .verify_hostname_flags(HostnameFlags::NO_PARTIAL_WILDCARDS)?
+    .build()?;
+```
+
+Available flags:
+
+| Constant | Value | Effect |
+|----------|-------|--------|
+| `HostnameFlags::NONE` | `0x0` | Default OpenSSL behaviour |
+| `HostnameFlags::NO_PARTIAL_WILDCARDS` | `0x4` | Disallow `*.example.*` style wildcards |
+| `HostnameFlags::MULTI_LABEL_WILDCARDS` | `0x8` | Allow wildcards matching multiple labels |
+
+Flags can be combined with `.or()`:
+
+```rust
+let flags = HostnameFlags::NO_PARTIAL_WILDCARDS.or(HostnameFlags::MULTI_LABEL_WILDCARDS);
+builder.verify_hostname_flags(flags)?;
+```
+
 ### Builder API reference
 
 | Method | Available on | Description |
@@ -395,6 +430,7 @@ ssl_b.set_verify_hostname("b.example.com")?;
 | `ca_cert(cert)` | Client | Add one CA certificate to trust store |
 | `verify_peer()` | Client | Enable server certificate verification |
 | `verify_hostname(host)` | Client | Context-level hostname check |
+| `verify_hostname_flags(flags)` | Client | Wildcard matching flags (combine with `verify_hostname`) |
 
 ## Design Notes
 

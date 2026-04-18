@@ -11,6 +11,7 @@
 //!
 //! - [`Bio`] — shared ownership wrapper around a raw `BIO*`.  Used when OpenSSL
 //!   needs a `BIO` that outlives the immediate call (e.g. TLS `SSL_set_bio`).
+//!   Supports synchronous I/O (read/write).
 
 use crate::error::ErrorStack;
 use native_ossl_sys as sys;
@@ -219,6 +220,47 @@ impl Bio {
     #[must_use]
     pub(crate) fn as_ptr(&self) -> *mut sys::BIO {
         self.ptr
+    }
+
+    // ── I/O methods ──────────────────────────────────────────────────────────
+
+    /// Read bytes from the BIO into `buf`.
+    ///
+    /// Returns the number of bytes actually read, which may be less than
+    /// `buf.len()` if fewer bytes are available.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` on I/O error or EOF (when `BIO_read` returns -1).
+    pub fn read(&mut self, buf: &mut [u8]) -> Result<usize, ErrorStack> {
+        let len = i32::try_from(buf.len()).unwrap_or(i32::MAX);
+        // SAFETY: `self.ptr` is a valid, non-null BIO*; `buf` is a live mutable slice.
+        let n = unsafe { sys::BIO_read(self.ptr, buf.as_mut_ptr().cast(), len) };
+        if n < 0 {
+            return Err(ErrorStack::drain());
+        }
+        // n >= 0 is guaranteed by the check above; unwrap is infallible.
+        Ok(usize::try_from(n).unwrap_or(0))
+    }
+
+    /// Read bytes from the BIO, reporting the exact number of bytes read.
+    ///
+    /// On success returns the number of bytes placed into `buf`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `BIO_read_ex` reports failure (returns 0).
+    pub fn read_ex(&mut self, buf: &mut [u8]) -> Result<usize, ErrorStack> {
+        let mut readbytes: usize = 0;
+        // SAFETY: `self.ptr` is valid; `buf` is a live mutable slice; `readbytes` is a
+        //         live stack variable whose address remains valid for the duration of the call.
+        crate::ossl_call!(sys::BIO_read_ex(
+            self.ptr,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+            &raw mut readbytes
+        ))?;
+        Ok(readbytes)
     }
 }
 

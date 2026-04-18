@@ -626,6 +626,10 @@ impl KeygenCtx {
     ///
     /// # Errors
     pub fn set_params(&mut self, params: &crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - params.as_ptr() is valid for the duration of this call
+        // - &mut self ensures exclusive access; no concurrent reads or writes
         crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(self.ptr, params.as_ptr()))
     }
 
@@ -1370,6 +1374,10 @@ impl RawSigner {
     ///
     /// # Errors
     pub fn set_params(&mut self, params: &crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        // SAFETY:
+        // - self.ctx is non-null (constructor invariant)
+        // - params.as_ptr() is valid for the duration of this call
+        // - &mut self ensures exclusive access; no concurrent reads or writes
         crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(self.ctx, params.as_ptr()))
     }
 
@@ -2237,6 +2245,24 @@ mod tests {
         let size = key.max_output_size();
         assert!(size > 0, "RSA key must report non-zero max output size");
         assert_eq!(size, key.bits() as usize / 8);
+    }
+
+    /// `KeygenCtx::set_params` — set RSA bit length via params, generate, verify size.
+    ///
+    /// OpenSSL default RSA keygen produces 2048-bit keys; here we explicitly set
+    /// `bits = 3072` and verify the generated key carries that size.
+    #[test]
+    fn pkey_ctx_set_params_rsa() {
+        let mut kgen = KeygenCtx::new(c"RSA").unwrap();
+        let params = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_uint(c"bits", 3072)
+            .unwrap()
+            .build()
+            .unwrap();
+        kgen.set_params(&params).unwrap();
+        let key = kgen.generate().unwrap();
+        assert_eq!(key.bits(), 3072, "generated RSA key must be 3072 bits");
     }
 
     /// `RawSigner::get_params` — read `pad-mode` from an RSA sign context.

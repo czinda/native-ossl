@@ -190,6 +190,7 @@ impl KeygenCtx {
     pub fn new(name: &CStr) -> Result<Self, ErrorStack>;
 
     /// Set keygen parameters (e.g. RSA bit length, EC curve name).
+    /// Wraps EVP_PKEY_CTX_set_params.
     pub fn set_params(&mut self, params: &Params<'_>) -> Result<(), ErrorStack>;
 
     /// Retrieve parameter values from this keygen context.
@@ -856,6 +857,9 @@ assert_eq!(shared, result.shared_secret);
 - **ML-DSA streaming caveat** — OpenSSL 3.5's built-in ML-DSA provider does not
   implement `OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_FINAL`. Use `Signer` for ML-DSA signing
   with the default provider.
+- **`KeygenCtx::set_params` vs constructor params** — `set_params` may be called any
+  number of times before `generate` to layer parameter changes. Each call applies
+  incrementally; earlier settings are not erased unless the same key is overwritten.
 - **`KeygenCtx::get_params` getter pattern** — build a `Params` array with placeholder
   values (e.g. `push_uint(c"security-bits", 0)`), call `get_params`, then read back the
   filled values with `params.get_uint` / `params.get_utf8_string` etc. The placeholder

@@ -104,7 +104,7 @@ workspace = true
 
 ## `native-ossl-sys/build.rs`
 
-Modeled on `/home/abokovoy/src/upstream/kryoptic/ossl/build.rs`.
+Modeled on `kryoptic/ossl/build.rs`.
 
 ```rust
 use bindgen::callbacks::{IntKind, ParseCallbacks};

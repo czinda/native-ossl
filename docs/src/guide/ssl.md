@@ -124,7 +124,12 @@ impl Ssl {
     /// Peer's certificate (owned; X509_up_ref'd).
     pub fn peer_certificate(&self) -> Option<X509>;
 
+    /// Owned session (refcount bumped); suitable for storing beyond the connection.
     pub fn get1_session(&self) -> Option<SslSession>;
+
+    /// Borrowed session (no refcount bump); valid only for the lifetime of `self`.
+    pub fn session(&self) -> Option<BorrowedSslSession<'_>>;
+
     pub fn set_session(&mut self, session: &SslSession) -> Result<(), ErrorStack>;
 }
 
@@ -151,6 +156,37 @@ impl Clone for SslSession { /* SSL_SESSION_up_ref */ }
 impl Drop  for SslSession { /* SSL_SESSION_free  */ }
 unsafe impl Send for SslSession {}
 unsafe impl Sync for SslSession {}
+```
+
+## `BorrowedSslSession<'ssl>`
+
+A borrowed view of the current TLS session, obtained from [`Ssl::session`].
+
+```rust
+pub struct BorrowedSslSession<'ssl> { /* ... */ }
+
+// Derefs to SslSession — all read-only methods are available.
+impl Deref for BorrowedSslSession<'_> { type Target = SslSession; }
+
+unsafe impl Send for BorrowedSslSession<'_> {}
+```
+
+Unlike [`Ssl::get1_session`], which increments the reference count and returns
+an owned `SslSession`, `Ssl::session` calls `SSL_get_session` (the `get0`
+variant) and wraps the result in a `BorrowedSslSession` that **does not free**
+the pointer when dropped.  Use it when you only need to inspect the session
+within the scope of the connection.
+
+```rust
+// Borrow — no refcount bump, tied to the lifetime of `ssl`.
+if let Some(sess) = ssl.session() {
+    // use sess ...
+} // sess is dropped here; the session pointer is NOT freed.
+
+// Owned — refcount bumped; can be stored and passed to set_session later.
+if let Some(sess) = ssl.get1_session() {
+    new_ssl.set_session(&sess)?;
+}
 ```
 
 ## Examples
@@ -272,6 +308,13 @@ assert_eq!(&buf, b"ping");
 - **Session resumption** — save the session with `ssl.get1_session()` after a
   successful handshake, then pass it to `ssl.set_session(...)` for the next
   connection to the same server.
+- **Borrowed vs owned session** — `ssl.session()` calls `SSL_get_session` (the
+  `get0` variant), returning a `BorrowedSslSession<'_>` that is tied to the
+  connection's lifetime and does not free the pointer on drop.
+  `ssl.get1_session()` calls `SSL_get1_session` (the `get1` variant), bumps the
+  reference count, and returns an owned `SslSession` that can outlive the
+  connection.  Prefer the borrow when you only need to inspect the session in
+  place.
 - **No `SslBuilder`** — the builder pattern was dropped in favour of direct
   methods on `SslCtx`. The `new_client()` / `new_server()` constructors cover the
   common role distinction.

@@ -32,6 +32,7 @@ use crate::pkey::{HasPrivate, Pkey};
 use crate::x509::X509;
 use native_ossl_sys as sys;
 use std::ffi::CStr;
+use std::mem::ManuallyDrop;
 
 // ── TLS version ───────────────────────────────────────────────────────────────
 
@@ -142,6 +143,34 @@ impl Clone for SslSession {
 impl Drop for SslSession {
     fn drop(&mut self) {
         unsafe { sys::SSL_SESSION_free(self.ptr) };
+    }
+}
+
+// ── BorrowedSslSession ────────────────────────────────────────────────────────
+
+/// A borrowed view of the current TLS session (`SSL_SESSION*`), tied to the
+/// lifetime of the owning [`Ssl`] connection.
+///
+/// Obtained from [`Ssl::session`].  The pointer is **not** freed on drop —
+/// OpenSSL owns it for as long as the `SSL` object is alive.  Use
+/// [`Ssl::get1_session`] if you need an independent owned copy.
+///
+/// All read-only methods of [`SslSession`] are available via `Deref`.
+pub struct BorrowedSslSession<'ssl> {
+    inner: ManuallyDrop<SslSession>,
+    _marker: std::marker::PhantomData<&'ssl Ssl>,
+}
+
+// SAFETY: `SSL_SESSION*` is reference-counted and safe to move between threads.
+// `BorrowedSslSession` does not free the pointer, so moving it is at most as
+// permissive as moving the reference that backs it.
+unsafe impl Send for BorrowedSslSession<'_> {}
+
+impl std::ops::Deref for BorrowedSslSession<'_> {
+    type Target = SslSession;
+
+    fn deref(&self) -> &SslSession {
+        &self.inner
     }
 }
 
@@ -565,6 +594,39 @@ impl Ssl {
         }
     }
 
+    /// Borrow the current session without incrementing the reference count
+    /// (`SSL_get_session`).
+    ///
+    /// Returns `None` if no session is associated with this connection (e.g.
+    /// the handshake has not yet completed or session caching is disabled).
+    ///
+    /// The returned [`BorrowedSslSession`] is valid for the lifetime of `self`
+    /// and must **not** be retained beyond it.  Use [`Self::get1_session`]
+    /// if you need a session that outlives the connection.
+    ///
+    /// # Lifetimes
+    ///
+    /// The borrow is tied to `'_` (the lifetime of `self`): the `SSL_SESSION*`
+    /// is owned by the `SSL` object and is invalidated when the `Ssl` is dropped
+    /// or a new session is negotiated.
+    #[must_use]
+    pub fn session(&self) -> Option<BorrowedSslSession<'_>> {
+        // SAFETY: `self.ptr` is a valid, non-null `SSL*` for the lifetime of
+        // `self`. `SSL_get_session` returns either NULL or a pointer whose
+        // lifetime is bounded by the `SSL` object — no refcount bump occurs, so
+        // we wrap it in `ManuallyDrop` to prevent `SSL_SESSION_free` from being
+        // called when the `BorrowedSslSession` is dropped.
+        let ptr = unsafe { sys::SSL_get_session(self.ptr) };
+        if ptr.is_null() {
+            None
+        } else {
+            Some(BorrowedSslSession {
+                inner: ManuallyDrop::new(SslSession { ptr }),
+                _marker: std::marker::PhantomData,
+            })
+        }
+    }
+
     /// Set a previously obtained session for resumption (`SSL_set_session`).
     ///
     /// Call before the handshake.
@@ -883,5 +945,90 @@ mod tests {
     fn verify_mode_bits() {
         let both = SslVerifyMode::PEER.or(SslVerifyMode::FAIL_IF_NO_PEER_CERT);
         assert_eq!(both.0, 0x03);
+    }
+
+    // ── session() borrowed accessor ───────────────────────────────────────────
+
+    #[test]
+    fn session_none_before_handshake() {
+        // A fresh SSL object with no handshake should have no session.
+        let ctx = SslCtx::new_client().unwrap();
+        let ssl = ctx.new_ssl().unwrap();
+        assert!(
+            ssl.session().is_none(),
+            "expected no session before handshake"
+        );
+    }
+
+    #[test]
+    fn session_some_after_handshake_tls12() {
+        let (priv_key, pub_key) = make_ed25519_key();
+        let cert = make_self_signed_cert(&priv_key, &pub_key);
+
+        let server_ctx = SslCtx::new_server().unwrap();
+        server_ctx.set_min_proto_version(TlsVersion::Tls12).unwrap();
+        server_ctx.set_max_proto_version(TlsVersion::Tls12).unwrap();
+        server_ctx.use_certificate(&cert).unwrap();
+        server_ctx.use_private_key(&priv_key).unwrap();
+        server_ctx.check_private_key().unwrap();
+        // Session caching must be enabled for a session to be stored.
+        // (Default for a new SslCtx is enabled, so we do NOT call disable_session_cache.)
+
+        let client_ctx = SslCtx::new_client().unwrap();
+        client_ctx.set_min_proto_version(TlsVersion::Tls12).unwrap();
+        client_ctx.set_max_proto_version(TlsVersion::Tls12).unwrap();
+        client_ctx.set_verify(SslVerifyMode::NONE);
+
+        let (client, _server) =
+            do_handshake_pair(client_ctx.new_ssl().unwrap(), server_ctx.new_ssl().unwrap())
+                .expect("TLS 1.2 handshake failed");
+
+        // TLS 1.2 always produces a session object; get0 variant must return Some.
+        let borrowed = client
+            .session()
+            .expect("expected Some session after TLS 1.2 handshake");
+
+        // The borrowed session must be backed by the same pointer as get1_session.
+        let owned = client
+            .get1_session()
+            .expect("get1_session must also return Some");
+        assert_eq!(
+            borrowed.ptr, owned.ptr,
+            "borrowed and owned sessions should point to the same SSL_SESSION"
+        );
+    }
+
+    #[test]
+    fn borrowed_session_does_not_free() {
+        // Verify that dropping BorrowedSslSession does not cause a use-after-free:
+        // after drop, get1_session must still succeed (refcount not decreased).
+        let (priv_key, pub_key) = make_ed25519_key();
+        let cert = make_self_signed_cert(&priv_key, &pub_key);
+
+        let server_ctx = SslCtx::new_server().unwrap();
+        server_ctx.set_min_proto_version(TlsVersion::Tls12).unwrap();
+        server_ctx.set_max_proto_version(TlsVersion::Tls12).unwrap();
+        server_ctx.use_certificate(&cert).unwrap();
+        server_ctx.use_private_key(&priv_key).unwrap();
+        server_ctx.check_private_key().unwrap();
+
+        let client_ctx = SslCtx::new_client().unwrap();
+        client_ctx.set_min_proto_version(TlsVersion::Tls12).unwrap();
+        client_ctx.set_max_proto_version(TlsVersion::Tls12).unwrap();
+        client_ctx.set_verify(SslVerifyMode::NONE);
+
+        let (client, _server) =
+            do_handshake_pair(client_ctx.new_ssl().unwrap(), server_ctx.new_ssl().unwrap())
+                .expect("handshake failed");
+
+        {
+            let _borrowed = client.session().expect("session must be Some");
+            // _borrowed is dropped here; must not call SSL_SESSION_free.
+        }
+
+        // If the borrowed session incorrectly freed the pointer, this would crash.
+        let _owned = client
+            .get1_session()
+            .expect("session still accessible after borrowed drop");
     }
 }

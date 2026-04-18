@@ -18,6 +18,9 @@ Java keystores, and many TLS deployment tools.
 pub struct Pkcs12 { /* PKCS12* */ }
 
 impl Pkcs12 {
+    /// Allocate a new, empty PKCS#12 structure (PKCS12_new).
+    pub fn new() -> Result<Self, ErrorStack>;
+
     /// Load a bundle from DER-encoded bytes.
     pub fn from_der(der: &[u8]) -> Result<Self, ErrorStack>;
 
@@ -160,3 +163,6 @@ let p12 = Pkcs12::create(
   returned as a `Vec<X509>` with each element independently reference-counted.
 - **No `Clone`** — `PKCS12` has no `up_ref`; serialise with `to_der` and
   re-parse with `from_der` if a second independent copy is needed.
+- **`new()` returns an empty structure** — `Pkcs12::new` wraps `PKCS12_new` and
+  allocates an uninitialised bundle. It is useful for low-level construction via
+  the OpenSSL API directly; for normal use, prefer `Pkcs12::create`.

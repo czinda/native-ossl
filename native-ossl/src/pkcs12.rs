@@ -35,6 +35,27 @@ impl Drop for Pkcs12 {
 }
 
 impl Pkcs12 {
+    /// Allocate a new, empty `PKCS12` structure.
+    ///
+    /// Returns an initialised-but-empty bundle. Use this when building a PKCS#12
+    /// structure field-by-field via the raw OpenSSL API. For the common case of
+    /// creating a complete bundle from a key and certificate, prefer [`Pkcs12::create`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if OpenSSL cannot allocate the structure.
+    pub fn new() -> Result<Self, ErrorStack> {
+        // SAFETY:
+        // - PKCS12_new() takes no arguments and returns a new heap allocation
+        // - the returned pointer is non-null on success; null on allocation failure
+        // - ownership is fully transferred to this Pkcs12 value; Drop calls PKCS12_free
+        let ptr = unsafe { sys::PKCS12_new() };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(Pkcs12 { ptr })
+    }
+
     /// Load a PKCS#12 bundle from DER-encoded bytes.
     ///
     /// # Errors
@@ -286,6 +307,14 @@ mod tests {
             .build();
 
         (cert, priv_key)
+    }
+
+    #[test]
+    fn pkcs12_new_is_ok() {
+        // Verify that Pkcs12::new() returns Ok and the resulting object can be dropped
+        // without a crash (i.e., PKCS12_free is called on a valid allocation).
+        let p12 = Pkcs12::new().expect("PKCS12_new should succeed");
+        drop(p12);
     }
 
     #[test]

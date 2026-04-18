@@ -71,6 +71,12 @@ impl DigestCtx {
     /// Equivalent to `EVP_MD_CTX_copy_ex` — a deep copy of the hashing state.
     pub fn fork(&self) -> Result<DigestCtx, ErrorStack>;
 
+    /// Return the algorithm associated with this context.
+    /// Returns `None` if the context was created with `new_empty()` and has not
+    /// yet been initialised. The returned `DigestAlg` is independently owned
+    /// (refcount bumped) and lives past the context's lifetime.
+    pub fn alg(&self) -> Option<DigestAlg>;
+
     /// Create an uninitialized context not yet associated with any algorithm.
     /// Useful when a raw `EVP_MD_CTX*` handle is needed before a higher-level
     /// init call (e.g. `EVP_DigestSignInit_ex`).
@@ -265,6 +271,11 @@ fork.finish(&mut hash_b)?;
 
 ## Design Notes
 
+- **`alg()` returns `Option`, not `Result`** — a `None` result is not an error; it
+  means the context was created with `new_empty()` and has not yet been initialised.
+  Callers who always initialise via `DigestAlg::new_context()` can safely `.unwrap()`.
+- **`alg()` is independently owned** — `EVP_MD_up_ref` is called before returning
+  the `DigestAlg` handle, so it lives past the `DigestCtx` that produced it.
 - **No `reset()`** — after `finish`, create a new context via `alg.new_context()`.
 - **`fork()` not `clone()`** — naming it `fork` signals that copying the C context state
   is explicit and potentially expensive, unlike a cheap reference clone.

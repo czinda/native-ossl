@@ -467,6 +467,7 @@ fn allow_x509_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "ASN1_INTEGER_new",
         "ASN1_INTEGER_free",
         "ASN1_INTEGER_set_int64",
+        "X509_get_signature_info",
     ] {
         b = b.allowlist_item(sym);
     }

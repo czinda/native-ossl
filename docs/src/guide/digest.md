@@ -89,27 +89,21 @@ impl DigestCtx {
 
     // ── State serialization — requires OpenSSL >= 4.0 (#[cfg(ossl_v400)]) ────────
 
-    /// Query the number of bytes needed to serialize the current mid-stream state.
+    /// Serialize the current mid-stream hash state to an owned byte buffer.
     ///
-    /// Calls `EVP_MD_CTX_serialize` with a null output pointer; the provider
-    /// returns the required buffer size without writing any data.
+    /// Calls `EVP_MD_CTX_serialize`, which allocates the buffer internally via
+    /// `OPENSSL_malloc`. The buffer is copied into a `Vec<u8>` and the
+    /// OpenSSL-owned memory is freed before returning.
     ///
-    /// Only compiled when built against OpenSSL >= 4.0.
-    #[cfg(ossl_v400)]
-    pub fn serialize_size(&self) -> Result<usize, ErrorStack>;
-
-    /// Serialize the current mid-stream hash state into `out`.
-    ///
-    /// `out.len()` must be >= `serialize_size()`. Returns the number of bytes
-    /// actually written. The serialized bytes can later be passed to
-    /// `deserialize()` on a freshly initialized context to restore the exact
-    /// mid-stream state.
+    /// The returned bytes are opaque and **version-specific** to this OpenSSL
+    /// build — they cannot be exchanged between different OpenSSL versions or
+    /// builds. Pass the bytes to `deserialize()` to restore the state.
     ///
     /// Only compiled when built against OpenSSL >= 4.0.
     #[cfg(ossl_v400)]
-    pub fn serialize(&self, out: &mut [u8]) -> Result<usize, ErrorStack>;
+    pub fn serialize(&self) -> Result<Vec<u8>, ErrorStack>;
 
-    /// Restore mid-stream hash state from bytes produced by `serialize()`.
+    /// Restore mid-stream hash state from bytes produced by [`DigestCtx::serialize`].
     ///
     /// The context must already be initialized with the same algorithm before
     /// calling `deserialize()`. After a successful call, the context is in
@@ -128,10 +122,10 @@ pointer inside the C context; the `DigestAlg` wrapper can be dropped independent
 
 ## State Serialization (OpenSSL >= 4.0 only)
 
-> These three methods are only compiled when the crate is built against
-> OpenSSL >= 4.0. They are gated by `#[cfg(ossl_v400)]`, which is set
-> automatically by the build system when `OPENSSL_VERSION_NUMBER >= 0x4000_0000`.
-> Code using them must guard call sites with `#[cfg(ossl_v400)]` as well.
+> These methods are only compiled when the crate is built against OpenSSL >= 4.0.
+> They are gated by `#[cfg(ossl_v400)]`, which is set automatically by the build
+> system when `OPENSSL_VERSION_NUMBER >= 0x4000_0000`. Code using them must guard
+> call sites with `#[cfg(ossl_v400)]` as well.
 
 OpenSSL 4.0 introduced `EVP_MD_CTX_serialize` and `EVP_MD_CTX_deserialize`,
 which let you snapshot the internal state of a mid-stream hash context to an
@@ -140,19 +134,10 @@ opaque byte buffer and restore it later. This is distinct from `fork()`:
 - `fork()` duplicates state within the same process in memory (cheap, in-process only).
 - `serialize()` / `deserialize()` produce a portable byte representation that can
   be stored to disk, sent over a network, or passed to another process, as long as
-  both sides use the same OpenSSL provider and algorithm.
+  both sides use the same OpenSSL provider, version, and algorithm.
 
-**Required pattern** — always query the buffer size before serializing:
-
-```text
-1. serialize_size(&ctx)  → n bytes required
-2. allocate buffer of n bytes
-3. serialize(&ctx, &mut buf)  → writes n bytes
-4. … store or transmit buf …
-5. new_context() for the same algorithm
-6. deserialize(&mut ctx2, &buf)  → restores state
-7. continue hashing with ctx2
-```
+**Important**: The returned bytes are **build-specific** — they must not be
+exchanged between different OpenSSL versions or builds.
 
 ### Example: Checkpoint and Resume a SHA-256 Hash
 
@@ -165,10 +150,8 @@ let sha256 = DigestAlg::fetch(c"SHA2-256", None)?;
 let mut ctx = sha256.new_context()?;
 ctx.update(b"first chunk")?;
 
-// Checkpoint: query the required buffer size, then serialize.
-let size = ctx.serialize_size()?;
-let mut checkpoint = vec![0u8; size];
-ctx.serialize(&mut checkpoint)?;
+// Checkpoint: serialize returns an owned Vec<u8>.
+let checkpoint = ctx.serialize()?;
 
 // Continue hashing in the original context.
 ctx.update(b" second chunk")?;
@@ -191,9 +174,10 @@ assert_eq!(out_original, out_restored);
 | | `fork()` | `serialize()` / `deserialize()` |
 |---|---------|-------------------------------|
 | Availability | OpenSSL >= 3.5 | OpenSSL >= 4.0 (`ossl_v400` cfg) |
-| Scope | In-process copy | Portable byte buffer |
+| Scope | In-process copy | Owned byte buffer |
 | Cost | Deep C context copy | Serialize to/from bytes |
 | Use case | Parallel suffix hashing | Checkpointing, IPC, persistence |
+| Bytes portable? | N/A | No — build-specific |
 
 ## Algorithm Names
 
@@ -287,4 +271,7 @@ fork.finish(&mut hash_b)?;
   only when `#[cfg(ossl_v400)]` is active. The `ossl_v400` cfg flag is set automatically
   by `native-ossl/build.rs` when the detected `OPENSSL_VERSION_NUMBER` is
   `>= 0x4000_0000`. Not all algorithms or providers may support serialization even on
-  OpenSSL 4.0; `serialize_size()` returns `Err` in that case.
+  OpenSSL 4.0; `serialize()` returns `Err` in that case.
+- **`serialize()` bytes are build-specific** — the opaque byte representation is
+  tied to the exact OpenSSL version and build. Do not persist or transmit them across
+  different OpenSSL installations.

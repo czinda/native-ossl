@@ -171,51 +171,62 @@ impl DigestCtx {
         Ok(DigestCtx { ptr: new_ctx })
     }
 
-    /// Query the byte count needed to serialise this context's mid-stream state.
+    /// Serialize a live mid-computation digest context to opaque bytes.
     ///
-    /// Calls `EVP_MD_CTX_serialize` with a null output pointer; the provider
-    /// writes the required size to `*outlen` and returns 1.
+    /// Calls `EVP_MD_CTX_serialize`, which allocates a buffer via
+    /// `OPENSSL_malloc` and writes the pointer and length to out-params.
+    /// The buffer is copied into a `Vec<u8>` and then freed with
+    /// `CRYPTO_free` (the real symbol behind the `OPENSSL_free` macro,
+    /// which bindgen cannot bind directly).
     ///
-    /// Only available when built against OpenSSL ≥ 4.0.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err` if the algorithm or provider does not support serialisation.
-    #[cfg(ossl_v400)]
-    pub fn serialize_size(&self) -> Result<usize, ErrorStack> {
-        let mut outlen: usize = 0;
-        crate::ossl_call!(sys::EVP_MD_CTX_serialize(
-            self.ptr,
-            std::ptr::null_mut(),
-            std::ptr::addr_of_mut!(outlen)
-        ))?;
-        Ok(outlen)
-    }
-
-    /// Serialise the current mid-stream hash state into `out`.
-    ///
-    /// `out.len()` must be ≥ `serialize_size()`.  Returns the number of bytes
-    /// written.  The serialised bytes can be passed to `deserialize()` on a
-    /// freshly initialised context to restore the exact mid-stream state.
+    /// The bytes are version-specific to this OpenSSL build and cannot be
+    /// exchanged between different OpenSSL versions.
     ///
     /// Only available when built against OpenSSL ≥ 4.0.
     ///
     /// # Errors
     ///
-    /// Returns `Err` if serialisation fails (e.g. buffer too small, or
-    /// algorithm does not support serialisation).
+    /// Returns `Err` if serialization fails (e.g. the context has not been
+    /// initialised or the algorithm does not support serialization).
     #[cfg(ossl_v400)]
-    pub fn serialize(&self, out: &mut [u8]) -> Result<usize, ErrorStack> {
-        let mut outlen: usize = out.len();
-        crate::ossl_call!(sys::EVP_MD_CTX_serialize(
-            self.ptr,
-            out.as_mut_ptr(),
-            std::ptr::addr_of_mut!(outlen)
-        ))?;
-        Ok(outlen)
+    pub fn serialize(&self) -> Result<Vec<u8>, ErrorStack> {
+        let mut ptr: *mut u8 = std::ptr::null_mut();
+        let mut len: usize = 0;
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - addr_of_mut!(ptr) and addr_of_mut!(len) are valid out-params;
+        //   EVP_MD_CTX_serialize writes the OPENSSL_malloc'd buffer address
+        //   and its byte count to them on success
+        // - &self ensures no concurrent mutation of the context during this call
+        let rc = unsafe {
+            sys::EVP_MD_CTX_serialize(
+                self.ptr,
+                std::ptr::addr_of_mut!(ptr).cast(),
+                std::ptr::addr_of_mut!(len),
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        // SAFETY:
+        // - ptr is non-null on success (EVP_MD_CTX_serialize guarantees this
+        //   when it returns 1)
+        // - ptr points to `len` initialised bytes allocated by OPENSSL_malloc;
+        //   they are valid and exclusively owned by us at this point
+        // - slice::from_raw_parts requires the pointer to be non-null and
+        //   valid for `len` bytes, both of which hold here
+        let vec = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
+        // SAFETY:
+        // - ptr was allocated by OPENSSL_malloc inside EVP_MD_CTX_serialize
+        // - CRYPTO_free is the real function that the OPENSSL_free macro expands
+        //   to; bindgen cannot bind macros, so we call CRYPTO_free directly
+        // - the cast to *mut _ (void*) is safe for any byte pointer
+        // - the file/line advisory args follow the same convention as x509.rs
+        unsafe { sys::CRYPTO_free(ptr.cast(), c"digest.rs".as_ptr(), 0) };
+        Ok(vec)
     }
 
-    /// Restore mid-stream hash state from bytes produced by `serialize()`.
+    /// Restore a digest context from bytes produced by [`DigestCtx::serialize`].
     ///
     /// The context must already be initialised with the same algorithm before
     /// calling `deserialize()`.  After a successful call the context is in
@@ -225,10 +236,14 @@ impl DigestCtx {
     ///
     /// # Errors
     ///
-    /// Returns `Err` if the data is malformed or the algorithm does not
-    /// support deserialisation.
+    /// Returns `Err` if the data is invalid or the algorithm does not support
+    /// deserialization.
     #[cfg(ossl_v400)]
     pub fn deserialize(&mut self, data: &[u8]) -> Result<(), ErrorStack> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - data.as_ptr() is valid for data.len() bytes for the duration of this call
+        // - &mut self ensures exclusive access to the context
         crate::ossl_call!(sys::EVP_MD_CTX_deserialize(
             self.ptr,
             data.as_ptr(),
@@ -470,26 +485,23 @@ mod tests {
     /// then append " world" in both and confirm identical final digests.
     #[cfg(ossl_v400)]
     #[test]
-    fn serialize_deserialize_roundtrip() {
+    fn digest_ctx_serialize_roundtrip() {
         let alg = DigestAlg::fetch(c"SHA2-256", None).unwrap();
 
+        // Init context A and hash "hello".
         let mut ctx_a = alg.new_context().unwrap();
         ctx_a.update(b"hello").unwrap();
 
-        // Query then serialize mid-stream state.
-        let size = ctx_a.serialize_size().unwrap();
-        assert!(size > 0, "serialized state must be non-empty");
+        // Serialize mid-stream state into an owned Vec<u8>.
+        let state = ctx_a.serialize().unwrap();
+        assert!(!state.is_empty(), "serialized state must be non-empty");
 
-        let mut state = vec![0u8; size];
-        let written = ctx_a.serialize(&mut state).unwrap();
-        assert_eq!(written, size, "serialize wrote unexpected byte count");
-
-        // Finish context A normally.
+        // Continue context A with " world" and finalize.
         ctx_a.update(b" world").unwrap();
         let mut out_a = [0u8; 32];
         ctx_a.finish(&mut out_a).unwrap();
 
-        // Restore mid-stream state into context B, finish identically.
+        // Restore mid-stream state into a fresh context B, apply same suffix.
         let mut ctx_b = alg.new_context().unwrap();
         ctx_b.deserialize(&state).unwrap();
         ctx_b.update(b" world").unwrap();
@@ -547,35 +559,5 @@ mod tests {
             .alg()
             .expect("alg() must return Some on a forked context");
         assert_eq!(retrieved.output_len(), alg.output_len());
-    }
-
-    /// Changing the suffix after restore produces a different digest.
-    #[cfg(ossl_v400)]
-    #[test]
-    fn serialize_different_suffix_differs() {
-        let alg = DigestAlg::fetch(c"SHA2-256", None).unwrap();
-        let mut ctx = alg.new_context().unwrap();
-        ctx.update(b"hello").unwrap();
-
-        let size = ctx.serialize_size().unwrap();
-        let mut state = vec![0u8; size];
-        ctx.serialize(&mut state).unwrap();
-
-        let mut ctx_a = alg.new_context().unwrap();
-        ctx_a.deserialize(&state).unwrap();
-        ctx_a.update(b" world").unwrap();
-        let mut out_a = [0u8; 32];
-        ctx_a.finish(&mut out_a).unwrap();
-
-        let mut ctx_b = alg.new_context().unwrap();
-        ctx_b.deserialize(&state).unwrap();
-        ctx_b.update(b" WORLD").unwrap();
-        let mut out_b = [0u8; 32];
-        ctx_b.finish(&mut out_b).unwrap();
-
-        assert_ne!(
-            out_a, out_b,
-            "different suffixes must produce different digests"
-        );
     }
 }

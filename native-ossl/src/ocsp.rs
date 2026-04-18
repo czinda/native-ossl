@@ -83,29 +83,81 @@ impl From<i32> for OcspResponseStatus {
 
 /// Per-certificate revocation status from an `OCSP_SINGLERESP`.
 ///
-/// Returned inside [`OcspSingleStatus`] by [`OcspBasicResp::find_status`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Returned inside [`OcspSingleStatus`] by [`OcspBasicResp::find_status`], and
+/// also by [`BorrowedOcspSingleResp::status`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OcspCertStatus {
     /// Certificate is currently valid (`V_OCSP_CERTSTATUS_GOOD = 0`).
     Good,
     /// Certificate has been revoked (`V_OCSP_CERTSTATUS_REVOKED = 1`).
-    ///
-    /// `reason` is one of the `CRLReason` codes (RFC 5280 §5.3.1):
-    /// 0=unspecified, 1=keyCompromise, 2=cACompromise, 3=affiliationChanged,
-    /// 4=superseded, 5=cessationOfOperation, 6=certificateHold, 8=removeFromCRL,
-    /// 9=privilegeWithdrawn, 10=aACompromise.  -1 means no reason was given.
-    Revoked { reason: i32 },
+    Revoked,
     /// Responder does not know this certificate (`V_OCSP_CERTSTATUS_UNKNOWN = 2`).
     Unknown,
 }
 
 impl OcspCertStatus {
-    fn from_raw(status: i32, reason: i32) -> Self {
+    fn from_raw(status: i32) -> Self {
         match status {
             0 => Self::Good,
-            1 => Self::Revoked { reason },
+            1 => Self::Revoked,
             _ => Self::Unknown,
         }
+    }
+}
+
+// ── OcspRevokeReason ──────────────────────────────────────────────────────────
+
+/// CRL revocation reason codes (RFC 5280 §5.3.1).
+///
+/// Carried inside [`OcspSingleStatus`] and [`SingleRespStatus`] when the
+/// certificate status is [`OcspCertStatus::Revoked`].  A value of `None` means
+/// no reason extension was present in the response (OpenSSL returns
+/// `OCSP_REVOKED_STATUS_NOSTATUS`, i.e. `-1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OcspRevokeReason {
+    /// `unspecified` (0).
+    Unspecified,
+    /// `keyCompromise` (1).
+    KeyCompromise,
+    /// `cACompromise` (2).
+    CaCompromise,
+    /// `affiliationChanged` (3).
+    AffiliationChanged,
+    /// `superseded` (4).
+    Superseded,
+    /// `cessationOfOperation` (5).
+    CessationOfOperation,
+    /// `certificateHold` (6).
+    CertificateHold,
+    /// `removeFromCRL` (8).
+    RemoveFromCrl,
+    /// `privilegeWithdrawn` (9).
+    PrivilegeWithdrawn,
+    /// `aACompromise` (10).
+    AaCompromise,
+    /// Any other numeric reason code (forward-compatibility guard).
+    Other(i32),
+}
+
+impl OcspRevokeReason {
+    fn from_raw(reason: i32) -> Option<Self> {
+        // -1 means "no reason given" (OCSP_REVOKED_STATUS_NOSTATUS).
+        if reason < 0 {
+            return None;
+        }
+        Some(match reason {
+            0 => Self::Unspecified,
+            1 => Self::KeyCompromise,
+            2 => Self::CaCompromise,
+            3 => Self::AffiliationChanged,
+            4 => Self::Superseded,
+            5 => Self::CessationOfOperation,
+            6 => Self::CertificateHold,
+            8 => Self::RemoveFromCrl,
+            9 => Self::PrivilegeWithdrawn,
+            10 => Self::AaCompromise,
+            n => Self::Other(n),
+        })
     }
 }
 
@@ -116,6 +168,11 @@ impl OcspCertStatus {
 pub struct OcspSingleStatus {
     /// Per-certificate status.
     pub cert_status: OcspCertStatus,
+    /// Revocation reason code (RFC 5280 §5.3.1).
+    ///
+    /// Set only when `cert_status == Revoked` and the responder included a
+    /// reason code; `None` when the reason was absent or the cert is not revoked.
+    pub reason: Option<OcspRevokeReason>,
     /// `thisUpdate` time as a human-readable UTC string, if present.
     pub this_update: Option<String>,
     /// `nextUpdate` time as a human-readable UTC string, if present.
@@ -155,6 +212,26 @@ impl Drop for OcspCertId {
 }
 
 impl OcspCertId {
+    /// Allocate a new, empty `OCSP_CERTID`.
+    ///
+    /// The returned object has all fields zeroed.  Use [`OcspCertId::from_cert`]
+    /// to build a fully populated cert ID from a subject certificate and its
+    /// issuer instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if OpenSSL fails to allocate memory.
+    #[must_use = "returns a new OcspCertId that must be used or stored"]
+    pub fn new() -> Result<Self, ErrorStack> {
+        // SAFETY: OCSP_CERTID_new() is a plain allocator; it takes no arguments
+        // and returns null only on allocation failure.
+        let ptr = unsafe { sys::OCSP_CERTID_new() };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(OcspCertId { ptr })
+    }
+
     /// Build a cert ID from a subject certificate and its direct issuer.
     ///
     /// `digest` is the hash algorithm used to hash the issuer name and key
@@ -267,7 +344,8 @@ impl OcspRequest {
 
 /// The signed inner OCSP response (`OCSP_BASICRESP*`).
 ///
-/// Extracted from an [`OcspResponse`] via [`OcspResponse::basic`].
+/// Extracted from an [`OcspResponse`] via [`OcspResponse::basic`], or
+/// allocated fresh with [`OcspBasicResp::new`] for responder-side use.
 /// Provides signature verification and per-certificate status lookup.
 pub struct OcspBasicResp {
     ptr: *mut sys::OCSP_BASICRESP,
@@ -282,6 +360,24 @@ impl Drop for OcspBasicResp {
 }
 
 impl OcspBasicResp {
+    /// Allocate a new, empty `OCSP_BASICRESP`.
+    ///
+    /// Useful on the responder side when building a basic response from scratch.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if OpenSSL fails to allocate memory.
+    #[must_use = "returns a new OcspBasicResp that must be used or stored"]
+    pub fn new() -> Result<Self, ErrorStack> {
+        // SAFETY: OCSP_BASICRESP_new() is a plain allocator; it takes no
+        // arguments and returns null only on allocation failure.
+        let ptr = unsafe { sys::OCSP_BASICRESP_new() };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(OcspBasicResp { ptr })
+    }
+
     /// Verify the response signature against `store`.
     ///
     /// `flags` is passed directly to `OCSP_basic_verify` (use 0 for defaults,
@@ -342,7 +438,8 @@ impl OcspBasicResp {
         // rc == 1 → found; rc == 0 → not found; anything else → error.
         match rc {
             1 => Ok(Some(OcspSingleStatus {
-                cert_status: OcspCertStatus::from_raw(status, reason),
+                cert_status: OcspCertStatus::from_raw(status),
+                reason: OcspRevokeReason::from_raw(reason),
                 this_update: generalizedtime_to_str(thisupd),
                 next_update: generalizedtime_to_str(nextupd),
                 revocation_time: generalizedtime_to_str(revtime),
@@ -412,6 +509,24 @@ impl Drop for OcspResponse {
 }
 
 impl OcspResponse {
+    /// Allocate a new, empty `OCSP_RESPONSE`.
+    ///
+    /// Useful on the responder side when building a response from scratch.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if OpenSSL fails to allocate memory.
+    #[must_use = "returns a new OcspResponse that must be used or stored"]
+    pub fn new() -> Result<Self, ErrorStack> {
+        // SAFETY: OCSP_RESPONSE_new() is a plain allocator; it takes no
+        // arguments and returns null only on allocation failure.
+        let ptr = unsafe { sys::OCSP_RESPONSE_new() };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(OcspResponse { ptr })
+    }
+
     /// Decode an OCSP response from DER bytes.
     ///
     /// # Errors
@@ -684,4 +799,27 @@ mod tests {
     // If a real OCSP response is available (e.g. from a test OCSP responder),
     // use OcspResponse::from_der + basic() + find_status() to validate the
     // full stack.
+
+    // ── Constructor smoke tests ───────────────────────────────────────────────
+
+    #[test]
+    fn ocsp_basicresp_new_and_drop() {
+        // OcspBasicResp::new() must succeed and the value must drop cleanly.
+        let resp = OcspBasicResp::new().unwrap();
+        drop(resp);
+    }
+
+    #[test]
+    fn ocsp_certid_new_and_drop() {
+        // OcspCertId::new() must succeed and the value must drop cleanly.
+        let id = OcspCertId::new().unwrap();
+        drop(id);
+    }
+
+    #[test]
+    fn ocsp_response_new_and_drop() {
+        // OcspResponse::new() must succeed and the value must drop cleanly.
+        let resp = OcspResponse::new().unwrap();
+        drop(resp);
+    }
 }

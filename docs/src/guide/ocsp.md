@@ -20,6 +20,7 @@ Types provided:
 | [`OcspBasicResp`] | Signed inner response (`OCSP_BASICRESP*`) |
 | [`OcspResponseStatus`] | Top-level response status enum |
 | [`OcspCertStatus`] | Per-certificate revocation status (Good / Revoked / Unknown) |
+| [`OcspRevokeReason`] | CRL revocation reason code enum |
 | [`OcspSingleStatus`] | Full per-certificate result with timestamps |
 
 ## `OcspCertId` — Certificate Identifier
@@ -28,6 +29,9 @@ Types provided:
 pub struct OcspCertId { /* OCSP_CERTID* */ }
 
 impl OcspCertId {
+    /// Allocate a new, empty OCSP_CERTID (all fields zeroed).
+    pub fn new() -> Result<Self, ErrorStack>;
+
     /// Build a cert ID from a subject certificate and its direct issuer.
     ///
     /// Pass `None` for `digest` to use SHA-1 (the OCSP default, required by
@@ -64,6 +68,9 @@ impl OcspRequest {
 pub struct OcspResponse { /* OCSP_RESPONSE* */ }
 
 impl OcspResponse {
+    /// Allocate a new, empty OCSP_RESPONSE (responder side).
+    pub fn new() -> Result<Self, ErrorStack>;
+
     pub fn from_der(der: &[u8]) -> Result<Self, ErrorStack>;
     pub fn to_der(&self) -> Result<Vec<u8>, ErrorStack>;
 
@@ -89,6 +96,9 @@ impl OcspResponse {
 pub struct OcspBasicResp { /* OCSP_BASICRESP* */ }
 
 impl OcspBasicResp {
+    /// Allocate a new, empty OCSP_BASICRESP (responder side).
+    pub fn new() -> Result<Self, ErrorStack>;
+
     /// Verify the response signature against `store`.
     ///
     /// Pass `flags = 0` for default behaviour.
@@ -116,7 +126,7 @@ impl OcspBasicResp {
 }
 ```
 
-## Status Enums
+## Status Enums and Structs
 
 ```rust
 /// Top-level OCSP response packet status (RFC 6960 §4.2.1).
@@ -131,24 +141,39 @@ pub enum OcspResponseStatus {
 }
 
 /// Per-certificate revocation status from a SingleResponse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OcspCertStatus {
-    Good,
-    Revoked { reason: i32 },  // CRLReason code; -1 = unspecified
-    Unknown,
+    Good,     // V_OCSP_CERTSTATUS_GOOD = 0
+    Revoked,  // V_OCSP_CERTSTATUS_REVOKED = 1
+    Unknown,  // V_OCSP_CERTSTATUS_UNKNOWN = 2
+}
+
+/// CRL revocation reason codes (RFC 5280 §5.3.1).
+/// None = no reason given (OCSP_REVOKED_STATUS_NOSTATUS = -1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OcspRevokeReason {
+    Unspecified,         // 0
+    KeyCompromise,       // 1
+    CaCompromise,        // 2
+    AffiliationChanged,  // 3
+    Superseded,          // 4
+    CessationOfOperation,// 5
+    CertificateHold,     // 6
+    RemoveFromCrl,       // 8
+    PrivilegeWithdrawn,  // 9
+    AaCompromise,        // 10
+    Other(i32),          // forward-compatibility guard
 }
 
 /// Full per-certificate result returned by OcspBasicResp::find_status.
 pub struct OcspSingleStatus {
     pub cert_status:     OcspCertStatus,
+    pub reason:          Option<OcspRevokeReason>,  // Some only when Revoked
     pub this_update:     Option<String>,  // "Apr 15 15:00:00 2026 GMT"
     pub next_update:     Option<String>,
     pub revocation_time: Option<String>,  // Some only when Revoked
 }
 ```
-
-`CRLReason` codes for `Revoked.reason`: 0=unspecified, 1=keyCompromise,
-2=cACompromise, 3=affiliationChanged, 4=superseded, 5=cessationOfOperation,
-6=certificateHold, 8=removeFromCRL, 9=privilegeWithdrawn, 10=aACompromise.
 
 ## Examples
 
@@ -188,7 +213,7 @@ match status {
     None => println!("certificate not in OCSP response"),
     Some(s) => match s.cert_status {
         OcspCertStatus::Good => println!("certificate is good (valid until {:?})", s.next_update),
-        OcspCertStatus::Revoked { reason } => println!("REVOKED (reason {reason})"),
+        OcspCertStatus::Revoked => println!("REVOKED (reason {:?})", s.reason),
         OcspCertStatus::Unknown => println!("responder does not know this certificate"),
     },
 }
@@ -225,3 +250,8 @@ if !basic.check_validity(&cert_id, 300, -1)? {
 - **No `Clone` on Request/Response** — `OCSP_REQUEST` and `OCSP_RESPONSE` have
   no `up_ref`; use `to_der` + `from_der` for a second copy.
 - **`OcspCertId` is `Clone`** — implemented via `OCSP_CERTID_dup`.
+- **Responder-side constructors** — `OcspBasicResp::new()`, `OcspCertId::new()`,
+  and `OcspResponse::new()` allocate empty objects for building responses from
+  scratch on the responder side.
+- **`OcspCertStatus` is now `Copy`** — the revocation reason has been moved to
+  `OcspRevokeReason` and is returned separately in `OcspSingleStatus::reason`.

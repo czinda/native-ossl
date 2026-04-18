@@ -1617,10 +1617,10 @@ QPHivSGDiUhH6Q==\n\
 
     #[test]
     fn x509_nid_from_short_name_known() {
-        // sha256 → NID 672 in current OpenSSL; we just check it is non-None.
-        let nid = nid_from_short_name(c"sha256");
-        assert!(nid.is_some(), "sha256 should be a known short name");
-        // commonName (CN) has stable NID 13 across all OpenSSL versions.
+        // OBJ_sn2nid is case-sensitive; "SHA256" is the registered short name,
+        // not "sha256" (lowercase).  CN has stable NID 13 across all versions.
+        let nid = nid_from_short_name(c"SHA256");
+        assert!(nid.is_some(), "SHA256 should be a known short name");
         assert_eq!(nid_from_short_name(c"CN"), Some(13));
     }
 
@@ -1637,9 +1637,10 @@ QPHivSGDiUhH6Q==\n\
 
     #[test]
     fn x509_nid_from_text_short_name() {
-        // OBJ_txt2nid also accepts short names.
-        let via_sn = nid_from_short_name(c"sha256");
-        let via_txt = nid_from_text(c"sha256");
+        // OBJ_txt2nid accepts short names; use uppercase which OBJ_sn2nid also
+        // recognises (OBJ_sn2nid is case-sensitive, lowercase "sha256" has no entry).
+        let via_sn = nid_from_short_name(c"SHA256");
+        let via_txt = nid_from_text(c"SHA256");
         assert_eq!(
             via_sn, via_txt,
             "short-name lookup must agree between OBJ_sn2nid and OBJ_txt2nid"

@@ -81,6 +81,11 @@ impl Pkey<Private> {
     /// Uses MemBioBuf — reads directly from caller's slice without copying.
     pub fn from_der(der: &[u8]) -> Result<Self, ErrorStack>;
 
+    /// Load from DER bytes using an explicit library context.
+    /// Format is auto-detected (PKCS#8, traditional, etc.) via d2i_AutoPrivateKey_ex.
+    /// Use when the key will be used with EVP operations in an isolated (e.g. FIPS) context.
+    pub fn from_der_in(ctx: &Arc<LibCtx>, der: &[u8]) -> Result<Self, ErrorStack>;
+
     /// Serialize to PEM (PKCS#8 `BEGIN PRIVATE KEY` format).
     pub fn to_pem(&self) -> Result<Vec<u8>, ErrorStack>;
 

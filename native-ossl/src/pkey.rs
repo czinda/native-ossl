@@ -351,6 +351,52 @@ impl Pkey<Private> {
         Ok(unsafe { Pkey::from_ptr(ptr) })
     }
 
+    /// Load a private key from DER bytes using an explicit library context.
+    ///
+    /// The key format is detected automatically (`PKCS#8`, traditional, etc.).
+    /// Wraps `d2i_AutoPrivateKey_ex` — unlike [`from_der`](Self::from_der) (which uses a
+    /// `BIO`), this function passes the raw byte pointer directly to OpenSSL so that
+    /// the key's internal algorithm fetch is bound to `ctx`'s provider set.  Use
+    /// this when the loaded key will be used for EVP operations inside an isolated
+    /// (e.g. FIPS) context.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the DER bytes are malformed or the algorithm is not
+    /// available in `ctx`.
+    pub fn from_der_in(ctx: &Arc<crate::lib_ctx::LibCtx>, der: &[u8]) -> Result<Self, ErrorStack> {
+        // `d2i_AutoPrivateKey_ex` expects a `*mut *const u8` input pointer; it
+        // advances the pointer past the consumed bytes but we do not need the
+        // updated value, so we bind it to a local that is discarded afterwards.
+        let mut ptr = der.as_ptr();
+        // SAFETY:
+        // - Non-null: `der.as_ptr()` is always valid for a shared slice (even if
+        //   zero-length; OpenSSL will reject zero-length DER before dereferencing).
+        // - `ctx.as_ptr()` is non-null by `LibCtx` constructor invariant; `ctx`
+        //   is kept alive by the `&Arc<LibCtx>` borrow for the entire call.
+        // - Lifetime: `ptr` points into `der` which lives for the call duration;
+        //   OpenSSL reads at most `der.len()` bytes before returning.
+        // - Exclusivity / no data races: `der` is a shared immutable borrow; no
+        //   other thread can mutate it.  `ptr` is a local stack copy — OpenSSL's
+        //   write to `*pp` (advancing the pointer) touches only this variable,
+        //   not the original slice.
+        let pkey = unsafe {
+            sys::d2i_AutoPrivateKey_ex(
+                std::ptr::null_mut(),
+                std::ptr::addr_of_mut!(ptr),
+                i64::try_from(der.len()).unwrap_or(i64::MAX),
+                ctx.as_ptr(),
+                std::ptr::null(),
+            )
+        };
+        if pkey.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        // SAFETY: `pkey` is non-null and freshly allocated by OpenSSL; we take
+        // exclusive ownership of the reference count.
+        Ok(unsafe { Pkey::from_ptr(pkey) })
+    }
+
     /// Load a private key from passphrase-encrypted PEM.
     ///
     /// Passes `passphrase` directly to `PEM_read_bio_PrivateKey` via a
@@ -2456,6 +2502,30 @@ mod tests {
         assert!(
             name.to_ascii_uppercase().contains("SHA"),
             "Expected a SHA-family digest name, got: {name}"
+        );
+    }
+
+    /// `Pkey::<Private>::from_der_in` — round-trip through `to_der` (PKCS#8) and
+    /// back via the LibCtx-aware `from_der_in`, using an Ed25519 key.
+    ///
+    /// Verifies that the reloaded key's public component matches the original.
+    #[test]
+    fn pkey_private_from_der_in_ed25519() {
+        let ctx = Arc::new(crate::lib_ctx::LibCtx::new().unwrap());
+
+        let key = KeygenCtx::new(c"ED25519").unwrap().generate().unwrap();
+
+        // Serialise to PKCS#8 DER (the format auto-detected by from_der_in).
+        let der = key.to_pkcs8_der().unwrap();
+        assert!(!der.is_empty());
+
+        // Reload via the LibCtx-aware path.
+        let key2 = Pkey::<Private>::from_der_in(&ctx, &der).unwrap();
+
+        // Public components must be identical.
+        assert!(
+            key.public_eq(&key2),
+            "reloaded private key must equal original"
         );
     }
 }

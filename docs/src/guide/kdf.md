@@ -280,6 +280,13 @@ impl KdfCtx {
     /// Wraps `EVP_KDF_CTX_get_params`. Build a `Params` with placeholder
     /// values for the keys you want, call this, then read back with `params.get_*`.
     pub fn get_params(&self, params: &mut Params<'_>) -> Result<(), ErrorStack>;
+
+    /// Return the output length of this KDF (if fixed), or `usize::MAX` if variable.
+    ///
+    /// Wraps `EVP_KDF_CTX_get_kdf_size`. HKDF and most stream KDFs return
+    /// `usize::MAX`; fixed-output KDFs such as SSKDF with a set output length
+    /// return that fixed length.
+    pub fn size(&self) -> usize;
 }
 ```
 

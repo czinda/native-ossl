@@ -124,6 +124,13 @@ impl KdfCtx {
         // - &self ensures no concurrent mutable access to self.ptr
         crate::ossl_call!(sys::EVP_KDF_CTX_get_params(self.ptr, params.as_mut_ptr()))
     }
+
+    /// Return the output length of this KDF (if fixed), or `usize::MAX` if variable.
+    #[must_use]
+    pub fn size(&self) -> usize {
+        // SAFETY: self.ptr is non-null; EVP_KDF_CTX_get_kdf_size is a pure read
+        unsafe { sys::EVP_KDF_CTX_get_kdf_size(self.ptr) }
+    }
 }
 
 impl Drop for KdfCtx {
@@ -1101,6 +1108,18 @@ mod tests {
             mode_val,
             HkdfMode::ExtractOnly.as_uint(),
             "get_params must return the mode that was set"
+        );
+    }
+
+    /// `KdfCtx::size` returns `usize::MAX` for HKDF (variable-length output).
+    #[test]
+    fn kdf_size_hkdf() {
+        let alg = KdfAlg::fetch(c"HKDF").unwrap();
+        let ctx = KdfCtx::new(&alg).unwrap();
+        assert_eq!(
+            ctx.size(),
+            usize::MAX,
+            "HKDF has variable output; size() must return usize::MAX"
         );
     }
 }

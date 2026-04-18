@@ -4,6 +4,12 @@ Append-only record of ingests, queries, and updates.
 
 <!-- wiki-ingest appends entries here -->
 
+## [2026-04-18] merge | PRs #20–#27 merged — all bound-but-not-wrapped gaps resolved
+
+- Pages updated: [[topics/priority-gaps]]
+- PRs merged: #20 (`Pkey::default_digest_name`), #21 (`X509::signature_info`), #22 (`Bio::pending/wpending`, `X509Crl::new/new_in`, `Pkcs12::new`), #23 (Params in-place setters), #24 (`RandCtx::set_params`), #25 (`Pkey::from_der_in`, `to_der_legacy`), #26 (`HostnameFlags`, `verify_hostname_flags`), #27 (`DigestCtx::serialize/deserialize`, ossl_v400)
+- Key finding: Every function in the `bound-not-used.list` that had reasonable wrapping value is now covered. The only remaining item in the intentionally-deferred list is `EVP_PKEY_paramgen_init/paramgen` (DH/DSA domain params, not planned).
+
 ## [2026-04-18] analysis | Re-analysis of bound-but-not-wrapped gaps against current main
 
 - Pages updated: [[topics/priority-gaps]]

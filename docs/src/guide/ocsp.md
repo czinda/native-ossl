@@ -18,6 +18,9 @@ Types provided:
 | [`OcspRequest`] | OCSP request (`OCSP_REQUEST*`) |
 | [`OcspResponse`] | Top-level OCSP response (`OCSP_RESPONSE*`) |
 | [`OcspBasicResp`] | Signed inner response (`OCSP_BASICRESP*`) |
+| [`OcspSingleResp`] | Owned single-response entry (`OCSP_SINGLERESP*`) |
+| [`BorrowedOcspSingleResp`] | Borrowed view of a single-response entry; provides `status()` |
+| [`SingleRespStatus`] | Status result from `BorrowedOcspSingleResp::status()` |
 | [`OcspResponseStatus`] | Top-level response status enum |
 | [`OcspCertStatus`] | Per-certificate revocation status (Good / Revoked / Unknown) |
 | [`OcspRevokeReason`] | CRL revocation reason code enum |
@@ -107,6 +110,16 @@ impl OcspBasicResp {
     /// Number of SingleResponse entries.
     pub fn count(&self) -> usize;
 
+    /// Get the SingleResponse at position `idx`.
+    ///
+    /// Returns `None` if `idx` is out of range.
+    pub fn get_response(&self, idx: usize) -> Option<BorrowedOcspSingleResp<'_>>;
+
+    /// Find the index of the first SingleResponse matching `id`.
+    ///
+    /// Returns `Some(idx)` or `None` if not found.
+    pub fn find_response(&self, id: &OcspCertId) -> Option<usize>;
+
     /// Look up status for a specific certificate.
     ///
     /// Returns `Ok(None)` if the certificate is not in this response.
@@ -123,6 +136,37 @@ impl OcspBasicResp {
         sec: i64,
         maxsec: i64,
     ) -> Result<bool, ErrorStack>;
+}
+```
+
+## `BorrowedOcspSingleResp` — Borrowed Single Response Entry
+
+```rust
+/// Borrowed OCSP_SINGLERESP* whose lifetime is tied to its parent OcspBasicResp.
+pub struct BorrowedOcspSingleResp<'a> { /* ... */ }
+
+impl BorrowedOcspSingleResp<'_> {
+    /// Extract revocation status, reason, and timestamps from this entry.
+    pub fn status(&self) -> Result<SingleRespStatus, ErrorStack>;
+}
+
+/// Status of a single certificate entry.
+pub struct SingleRespStatus {
+    pub cert_status:     OcspCertStatus,
+    pub reason:          Option<OcspRevokeReason>,
+    pub this_update:     Option<String>,
+    pub next_update:     Option<String>,
+    pub revocation_time: Option<String>,
+}
+```
+
+Obtain a `BorrowedOcspSingleResp` via [`OcspBasicResp::get_response`]:
+
+```rust ignore
+let basic = resp.basic()?;
+if let Some(entry) = basic.get_response(0) {
+    let s = entry.status()?;
+    println!("cert status: {:?}", s.cert_status);
 }
 ```
 
@@ -255,3 +299,9 @@ if !basic.check_validity(&cert_id, 300, -1)? {
   scratch on the responder side.
 - **`OcspCertStatus` is now `Copy`** — the revocation reason has been moved to
   `OcspRevokeReason` and is returned separately in `OcspSingleStatus::reason`.
+- **`BorrowedOcspSingleResp` does not free** — the pointer is owned by the
+  parent `OcspBasicResp`; `Drop` on `OcspSingleResp` is a no-op.  The borrow
+  lifetime enforces that the parent is not dropped while the view is live.
+- **`get_response` vs `find_status`** — `get_response(idx)` + `status()` is
+  the low-level index-based path; `find_status(cert_id)` is the higher-level
+  cert-ID-based path and is preferred for most client-side code.

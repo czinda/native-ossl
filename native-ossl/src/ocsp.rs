@@ -340,6 +340,108 @@ impl OcspRequest {
     }
 }
 
+// ── OcspSingleResp / BorrowedOcspSingleResp ───────────────────────────────────
+
+/// An individual `SingleResponse` entry inside an `OCSP_BASICRESP`
+/// (`OCSP_SINGLERESP*`).
+///
+/// Not usually constructed directly; obtain a borrowed view via
+/// [`OcspBasicResp::get_response`].
+pub struct OcspSingleResp {
+    ptr: *mut sys::OCSP_SINGLERESP,
+}
+
+unsafe impl Send for OcspSingleResp {}
+
+impl Drop for OcspSingleResp {
+    fn drop(&mut self) {
+        // OCSP_SINGLERESP objects are owned by their parent OCSP_BASICRESP.
+        // They must NOT be freed independently; this Drop is intentionally a
+        // no-op.  The owning OcspBasicResp will free them via OCSP_BASICRESP_free.
+    }
+}
+
+/// A borrowed `OCSP_SINGLERESP*` whose lifetime is tied to its parent
+/// [`OcspBasicResp`].
+///
+/// Obtained from [`OcspBasicResp::get_response`].  Does **not** free the
+/// underlying pointer on drop — the pointer is owned by the `OCSP_BASICRESP`
+/// and freed when the [`OcspBasicResp`] is dropped.
+pub struct BorrowedOcspSingleResp<'a> {
+    inner: std::mem::ManuallyDrop<OcspSingleResp>,
+    _lifetime: std::marker::PhantomData<&'a OcspBasicResp>,
+}
+
+/// Status of a single certificate entry, returned by
+/// [`BorrowedOcspSingleResp::status`].
+#[derive(Debug, Clone)]
+pub struct SingleRespStatus {
+    /// Per-certificate revocation status.
+    pub cert_status: OcspCertStatus,
+    /// Revocation reason, set only when `cert_status == Revoked` and the
+    /// responder included a reason code.
+    pub reason: Option<OcspRevokeReason>,
+    /// `thisUpdate` time as a human-readable UTC string, if present.
+    pub this_update: Option<String>,
+    /// `nextUpdate` time as a human-readable UTC string, if present.
+    pub next_update: Option<String>,
+    /// Revocation time as a human-readable UTC string; `Some` only when
+    /// `cert_status == Revoked` and the time was provided.
+    pub revocation_time: Option<String>,
+}
+
+impl BorrowedOcspSingleResp<'_> {
+    /// Extract the revocation status from this `SingleResponse` entry.
+    ///
+    /// Calls `OCSP_single_get0_status` to retrieve the certificate status,
+    /// optional revocation reason, and the `thisUpdate`/`nextUpdate`/
+    /// `revocationTime` timestamps.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if OpenSSL returns an unrecognised status code (< 0).
+    pub fn status(&self) -> Result<SingleRespStatus, ErrorStack> {
+        let mut reason: i32 = -1;
+        let mut revtime: *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
+        let mut thisupd: *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
+        let mut nextupd: *mut sys::ASN1_GENERALIZEDTIME = std::ptr::null_mut();
+
+        // SAFETY: self.inner.ptr is a valid non-null OCSP_SINGLERESP* borrowed
+        // from the parent OcspBasicResp for lifetime 'a.  The out-pointer
+        // arguments are all valid stack-allocated locals.  The returned
+        // ASN1_GENERALIZEDTIME* pointers are borrowed from the single response
+        // and are valid for the same lifetime.
+        let raw_status = unsafe {
+            sys::OCSP_single_get0_status(
+                self.inner.ptr,
+                std::ptr::addr_of_mut!(reason),
+                std::ptr::addr_of_mut!(revtime),
+                std::ptr::addr_of_mut!(thisupd),
+                std::ptr::addr_of_mut!(nextupd),
+            )
+        };
+
+        if raw_status < 0 {
+            return Err(ErrorStack::drain());
+        }
+
+        let cert_status = OcspCertStatus::from_raw(raw_status);
+        let revoke_reason = if cert_status == OcspCertStatus::Revoked {
+            OcspRevokeReason::from_raw(reason)
+        } else {
+            None
+        };
+
+        Ok(SingleRespStatus {
+            cert_status,
+            reason: revoke_reason,
+            this_update: generalizedtime_to_str(thisupd),
+            next_update: generalizedtime_to_str(nextupd),
+            revocation_time: generalizedtime_to_str(revtime),
+        })
+    }
+}
+
 // ── OcspBasicResp ─────────────────────────────────────────────────────────────
 
 /// The signed inner OCSP response (`OCSP_BASICRESP*`).
@@ -376,6 +478,50 @@ impl OcspBasicResp {
             return Err(ErrorStack::drain());
         }
         Ok(OcspBasicResp { ptr })
+    }
+
+    /// Get the `SingleResponse` at position `idx` in this basic response.
+    ///
+    /// Returns `None` if `idx` is out of range (>= [`Self::count`]).
+    ///
+    /// The returned [`BorrowedOcspSingleResp`] is borrowed from `self` and
+    /// must not outlive it.
+    #[must_use]
+    pub fn get_response(&self, idx: usize) -> Option<BorrowedOcspSingleResp<'_>> {
+        // Convert usize → c_int; treat overflow as out-of-range.
+        let idx_c = i32::try_from(idx).ok()?;
+        // SAFETY: self.ptr is a valid non-null OCSP_BASICRESP*.
+        // OCSP_resp_get0 returns a borrowed pointer into the BASICRESP's
+        // internal stack; lifetime is tied to self via BorrowedOcspSingleResp.
+        let ptr = unsafe { sys::OCSP_resp_get0(self.ptr, idx_c) };
+        if ptr.is_null() {
+            return None;
+        }
+        Some(BorrowedOcspSingleResp {
+            inner: std::mem::ManuallyDrop::new(OcspSingleResp { ptr }),
+            _lifetime: std::marker::PhantomData,
+        })
+    }
+
+    /// Find the index of the first `SingleResponse` matching `id`.
+    ///
+    /// Searches from the beginning of the response list.  Returns `Some(idx)`
+    /// with the zero-based index of the matching entry, or `None` if no
+    /// matching entry was found.
+    ///
+    /// Use [`Self::get_response`] with the returned index to access the entry.
+    #[must_use]
+    pub fn find_response(&self, id: &OcspCertId) -> Option<usize> {
+        // SAFETY: self.ptr and id.ptr are both valid non-null pointers.
+        // OCSP_resp_find does not store the id pointer after returning.
+        // last = -1 means "start from the beginning".
+        let idx = unsafe { sys::OCSP_resp_find(self.ptr, id.ptr, -1) };
+        if idx < 0 {
+            return None;
+        }
+        // idx >= 0 is safe to cast.
+        #[allow(clippy::cast_sign_loss)]
+        Some(idx as usize)
     }
 
     /// Verify the response signature against `store`.
@@ -822,4 +968,27 @@ mod tests {
         let resp = OcspResponse::new().unwrap();
         drop(resp);
     }
+
+    // ── get_response / find_response tests ───────────────────────────────────
+
+    #[test]
+    fn ocsp_resp_get0_out_of_range() {
+        // A fresh, empty OcspBasicResp has no entries; get_response(0) must
+        // return None rather than panicking or returning a dangling pointer.
+        let resp = OcspBasicResp::new().unwrap();
+        assert!(resp.get_response(0).is_none());
+    }
+
+    #[test]
+    fn ocsp_find_response_empty() {
+        // find_response on an empty basic response must return None.
+        let resp = OcspBasicResp::new().unwrap();
+        let id = OcspCertId::new().unwrap();
+        assert!(resp.find_response(&id).is_none());
+    }
+
+    // NOTE: Testing find_response and BorrowedOcspSingleResp::status with a
+    // real populated response requires the full responder stack
+    // (OCSP_basic_add1_status, OCSP_basic_sign).  That is integration-level
+    // work tracked as a follow-up TODO.
 }

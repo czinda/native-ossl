@@ -4,6 +4,11 @@ Append-only record of ingests, queries, and updates.
 
 <!-- wiki-ingest appends entries here -->
 
+## [2026-04-18] wrap | EVP MAC CTX getters: EVP_MAC_CTX_get_block_size + EVP_MAC_CTX_get0_mac (PR #9)
+
+- Pages updated: [[topics/priority-gaps]]
+- Key finding: Both EVP MAC gaps closed. `MacCtx::block_size()` exposes the underlying hash block size (64 for SHA-256, 128 for SHA-512) — useful for HMAC IPAD/OPAD buffer alignment. `MacCtx::alg()` returns an independently-owned `MacAlg` via the `get0` + `up_ref` ownership pattern, identical to `DigestCtx::alg()`.
+
 ## [2026-04-18] wrap | Low-effort getters: EVP_PKEY_get_size, ASN1_TIME_to_tm, RAND_get0_primary (PR #8)
 
 - Pages updated: [[topics/priority-gaps]]

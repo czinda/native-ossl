@@ -19,12 +19,10 @@ is already done.
 |----------|-------|
 | `EVP_CIPHER_CTX_get_params` | Retrieve params from a cipher context; needed to expose AEAD tag-length queries without going through `EVP_CIPHER_CTX_ctrl` |
 
-## EVP MAC — 2 gaps
+## EVP MAC — 0 gaps
 
-| Function | Notes |
-|----------|-------|
-| `EVP_MAC_CTX_get0_mac` | Returns the algorithm object for an active MAC context |
-| `EVP_MAC_CTX_get_block_size` | Block size of the MAC (useful for HMAC-based protocols that need to know the underlying hash block size) |
+> **All EVP MAC gaps resolved in PR #9.**
+> `EVP_MAC_CTX_get0_mac` → `MacCtx::alg()`, `EVP_MAC_CTX_get_block_size` → `MacCtx::block_size()`.
 
 ## EVP KDF — 1 gap
 
@@ -43,7 +41,6 @@ is already done.
 | Function | Notes |
 |----------|-------|
 | `EVP_PKEY_CTX_get_params` | Read parameters from a pkey context — needed for algorithms that negotiate parameters during keygen |
-| `EVP_PKEY_get_size` | Maximum signature/ciphertext size for this key — already bound, widely needed (e.g., to size output buffers before signing) |
 | `EVP_PKEY_paramgen_init` | Initialise a context for parameter generation (e.g., DH/DSA domain parameters) |
 | `EVP_PKEY_paramgen` | Generate key parameters — prerequisite for DH/DSA key generation |
 
@@ -140,7 +137,7 @@ not yet exposed:
 
 ## Summary by effort
 
-**Resolved since last report** (wrapped in PRs #4, #5, #7, and #8):
+**Resolved since last report** (wrapped in PRs #4, #5, #7, #8, and #9):
 - `EVP_MD_CTX_get0_md` → `DigestCtx::alg()` (PR #4)
 - `OBJ_sn2nid` → `nid_from_short_name()`, `OBJ_txt2nid` → `nid_from_text()` (PR #5)
 - `X509_get_serialNumber` → `X509::serial_number_bytes()` (PR #5)
@@ -149,6 +146,8 @@ not yet exposed:
 - `EVP_PKEY_get_size` → `Pkey::max_output_size()` (PR #8)
 - `ASN1_TIME_to_tm` → `X509::not_before_tm()` / `not_after_tm()` (PR #8)
 - `RAND_get0_primary` → `RandCtx::primary()` (PR #8)
+- `EVP_MAC_CTX_get_block_size` → `MacCtx::block_size()` (PR #9)
+- `EVP_MAC_CTX_get0_mac` → `MacCtx::alg()` (PR #9)
 
 **Low effort, high value** — all resolved in PR #8:
 - `EVP_PKEY_get_size` → `Pkey::max_output_size() -> usize`

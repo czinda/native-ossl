@@ -497,6 +497,14 @@ fn allow_ssl_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "SSL_CTX_set_default_verify_paths",
         "SSL_CTX_set_verify",
         "SSL_CTX_set_session_cache_mode",
+        // ALPN protocol list (wire-format; 0 on success — inverted convention)
+        "SSL_CTX_set_alpn_protos",
+        // Per-context certificate store (borrowed pointer, do not free)
+        "SSL_CTX_get_cert_store",
+        // Per-context verify params (borrowed; set hostname for cert verification)
+        "SSL_CTX_get0_param",
+        // Per-connection hostname verification (SSL_set1_host)
+        "SSL_set1_host",
         "SSL_new",
         "SSL_free",
         "SSL_set_bio",
@@ -516,13 +524,29 @@ fn allow_ssl_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "SSL_set_session",
         "SSL_SESSION_up_ref",
         "SSL_SESSION_free",
+        // SSL_VERIFY_* constants for verify mode flags
+        "SSL_VERIFY_PEER",
+        "SSL_VERIFY_FAIL_IF_NO_PEER_CERT",
+        // SSL_CTRL_* numeric codes used in SSL_CTX_ctrl calls
+        "SSL_CTRL_EXTRA_CHAIN_CERT",
+        "SSL_CTRL_SET_MIN_PROTO_VERSION",
+        "SSL_CTRL_SET_MAX_PROTO_VERSION",
+        "SSL_CTRL_SET_SESS_CACHE_MODE",
     ] {
         b = b.allowlist_item(sym);
+    }
+    // X509_VERIFY_PARAM — for context-level hostname verification
+    for sym in [
+        "X509_VERIFY_PARAM_set1_host",
+        "X509_VERIFY_PARAM_set_hostflags",
+    ] {
+        b = b.allowlist_function(sym);
     }
     b.allowlist_type("SSL_CTX")
         .allowlist_type("SSL")
         .allowlist_type("SSL_SESSION")
         .allowlist_type("SSL_METHOD")
+        .allowlist_type("X509_VERIFY_PARAM")
 }
 
 fn allow_x509_advanced_syms(mut b: bindgen::Builder) -> bindgen::Builder {

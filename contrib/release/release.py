@@ -631,16 +631,20 @@ def update_changelog(
     )
 
     # Check for an existing [VERSION] section first.  If it is already present
-    # (e.g. a second run after the first one already renamed [Unreleased]),
-    # just refresh its body and leave the [Unreleased] section untouched —
-    # that section belongs to the *next* release cycle.
+    # and non-empty, leave it untouched — the author has written a human-friendly
+    # summary and we must not overwrite it with auto-generated bullets.
+    # Only fill the body when the section exists but is completely empty
+    # (e.g. a placeholder added manually before the release).
     if versioned_pat.search(text):
-        if body:
+        m = versioned_pat.search(text)
+        pos = m.end()
+        nxt = text.find('\n## ', pos)
+        existing_body = text[pos: nxt if nxt >= 0 else len(text)].strip()
+        if not existing_body and body:
             new_text = _fill_section_body(text, versioned_pat, body)
             if new_text != text:
                 path.write_text(new_text)
                 return "filled"
-        # Section exists and body already matches current git history (or no entries).
         return "up_to_date"
 
     if unreleased_pat.search(text):

@@ -116,6 +116,22 @@ impl<T: HasParams> Pkey<T> {
         u32::try_from(unsafe { sys::EVP_PKEY_get_security_bits(self.ptr) }).unwrap_or(0)
     }
 
+    /// Maximum output size in bytes for this key's primary operation.
+    ///
+    /// For signing keys (RSA, ECDSA, Ed25519) this is the maximum signature
+    /// length. For encryption keys (RSA-OAEP) this is the maximum ciphertext
+    /// length. Use this to size output buffers before calling signing or
+    /// encryption operations.
+    ///
+    /// Returns `0` if the key does not support a size query.
+    #[must_use]
+    pub fn max_output_size(&self) -> usize {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - no mutable aliasing; &self ensures shared read-only access
+        usize::try_from(unsafe { sys::EVP_PKEY_get_size(self.ptr) }).unwrap_or(0)
+    }
+
     /// Return `true` if this key is of the named algorithm (e.g. `c"EC"`, `c"RSA"`).
     #[must_use]
     pub fn is_a(&self, name: &std::ffi::CStr) -> bool {
@@ -2165,6 +2181,24 @@ mod tests {
 
         let key2 = Pkey::<Private>::from_der(&der).unwrap();
         assert!(key.public_eq(&key2));
+    }
+
+    #[test]
+    fn pkey_max_output_size_ed25519() {
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let key = kgen.generate().unwrap();
+        // Ed25519 produces a fixed 64-byte signature.
+        assert_eq!(key.max_output_size(), 64);
+    }
+
+    #[test]
+    fn pkey_max_output_size_rsa() {
+        let mut kgen = KeygenCtx::new(c"RSA").unwrap();
+        let key = kgen.generate().unwrap();
+        // RSA-2048: max output == key size in bytes (256).
+        let size = key.max_output_size();
+        assert!(size > 0, "RSA key must report non-zero max output size");
+        assert_eq!(size, key.bits() as usize / 8);
     }
 
     /// `Pkey<Public>::from_pem_in` loads a public key within an explicit `LibCtx`.

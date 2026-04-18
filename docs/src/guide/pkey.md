@@ -26,6 +26,10 @@ impl<T: HasParams> Pkey<T> {
     /// Security level in bits.
     pub fn security_bits(&self) -> u32;
 
+    /// Maximum output size in bytes (signature length for signing keys, ciphertext for encryption).
+    /// Use this to size output buffers before signing. Returns 0 if not applicable.
+    pub fn max_output_size(&self) -> usize;
+
     /// Check algorithm type by name (e.g. c"RSA", c"EC", c"ED25519").
     pub fn is_a(&self, name: &CStr) -> bool;
 
@@ -803,6 +807,10 @@ assert_eq!(shared, result.shared_secret);
 
 ## Design Notes
 
+- **`max_output_size()` returns `usize`, not `Result<usize>`** — it mirrors the `bits()` /
+  `security_bits()` pattern. It returns `0` rather than an error when the key does not
+  support a size query (e.g., for key-agreement-only keys). For RSA the value equals
+  `bits() / 8`; for Ed25519 it is always 64.
 - **No convenience constructors** — there are no `generate_rsa()`, `generate_ed25519()`,
   etc. shorthand methods. Use `KeygenCtx::new(c"ED25519")?.generate()` directly.
 - **`Signer`/`Verifier` hold an owned clone of the key** via `_key: Pkey<T>`. There is

@@ -192,6 +192,16 @@ impl KeygenCtx {
     /// Set keygen parameters (e.g. RSA bit length, EC curve name).
     pub fn set_params(&mut self, params: &Params<'_>) -> Result<(), ErrorStack>;
 
+    /// Retrieve parameter values from this keygen context.
+    ///
+    /// Build a Params with placeholder values for the keys you want,
+    /// call this method, then read back with params.get_*.
+    ///
+    /// Useful for reading algorithm-negotiated parameters after keygen
+    /// initialisation (e.g. security strength, EC group name, RSA modulus size).
+    /// Wraps EVP_PKEY_CTX_get_params.
+    pub fn get_params(&self, params: &mut Params<'_>) -> Result<(), ErrorStack>;
+
     /// Generate the key pair.
     pub fn generate(&mut self) -> Result<Pkey<Private>, ErrorStack>;
 }
@@ -846,3 +856,17 @@ assert_eq!(shared, result.shared_secret);
 - **ML-DSA streaming caveat** — OpenSSL 3.5's built-in ML-DSA provider does not
   implement `OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_FINAL`. Use `Signer` for ML-DSA signing
   with the default provider.
+- **`KeygenCtx::get_params` getter pattern** — build a `Params` array with placeholder
+  values (e.g. `push_uint(c"security-bits", 0)`), call `get_params`, then read back the
+  filled values with `params.get_uint` / `params.get_utf8_string` etc. The placeholder
+  value is overwritten by OpenSSL; only the key name matters for the query. For string
+  parameters, the placeholder must be long enough to receive the returned value.
+- **`KeygenCtx::get_params` vs `RawSigner::get_params`** — keygen contexts expose few
+  gettable parameters (algorithm-specific; most algorithms expose none). Operation
+  contexts (sign/verify) expose more: RSA exposes `pad-mode`, `digest`, `mgf1-digest`,
+  `saltlen`, and `algorithm-id`. Use `RawSigner::get_params` to inspect or verify
+  per-operation settings after `EVP_PKEY_sign_init`.
+- **`KeygenCtx::get_params` vs `Pkey::get_params`** — `KeygenCtx::get_params` reads from
+  the *context* (available immediately after `keygen_init`, before a key exists);
+  `Pkey::get_params` reads from the *generated key object* (available only after
+  `generate`). Use the key-object variant for `security-bits` and other key properties.

@@ -629,6 +629,25 @@ impl KeygenCtx {
         crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(self.ptr, params.as_ptr()))
     }
 
+    /// Retrieve parameter values from this keygen context.
+    ///
+    /// Build a [`Params`][crate::params::Params] with placeholder values for the
+    /// keys you want, call this method, then read back with `params.get_*`.
+    ///
+    /// Useful for reading algorithm-negotiated parameters after keygen initialisation
+    /// (e.g. security strength, EC group name, RSA modulus size).
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `EVP_PKEY_CTX_get_params` fails.
+    pub fn get_params(&self, params: &mut crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - params.as_mut_ptr() is valid for the duration of this call
+        // - &self ensures no concurrent mutable access to self.ptr
+        crate::ossl_call!(sys::EVP_PKEY_CTX_get_params(self.ptr, params.as_mut_ptr()))
+    }
+
     /// Generate a key pair.
     ///
     /// # Errors
@@ -1352,6 +1371,25 @@ impl RawSigner {
     /// # Errors
     pub fn set_params(&mut self, params: &crate::params::Params<'_>) -> Result<(), ErrorStack> {
         crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(self.ctx, params.as_ptr()))
+    }
+
+    /// Retrieve parameter values from this sign context.
+    ///
+    /// Build a [`Params`][crate::params::Params] with placeholder values for the
+    /// keys you want, call this method, then read back with `params.get_*`.
+    ///
+    /// Useful for reading operation-context parameters such as the current RSA
+    /// padding mode or signature algorithm identifier after initialisation.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `EVP_PKEY_CTX_get_params` fails.
+    pub fn get_params(&self, params: &mut crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        // SAFETY:
+        // - self.ctx is non-null (constructor invariant)
+        // - params.as_mut_ptr() is valid for the duration of this call
+        // - &self ensures no concurrent mutable access to self.ctx
+        crate::ossl_call!(sys::EVP_PKEY_CTX_get_params(self.ctx, params.as_mut_ptr()))
     }
 
     /// Query the signature output size for the given input length.
@@ -2199,6 +2237,38 @@ mod tests {
         let size = key.max_output_size();
         assert!(size > 0, "RSA key must report non-zero max output size");
         assert_eq!(size, key.bits() as usize / 8);
+    }
+
+    /// `RawSigner::get_params` — read `pad-mode` from an RSA sign context.
+    ///
+    /// `EVP_PKEY_CTX_get_params` is most useful on operation (sign/verify)
+    /// contexts where OpenSSL exposes per-operation configuration parameters.
+    /// RSA sign contexts expose `pad-mode` as both gettable and settable.
+    ///
+    /// The placeholder string must be large enough to receive the returned value;
+    /// we use a 32-char placeholder to accommodate all padding mode names.
+    #[test]
+    fn pkey_ctx_get_params_rsa_sign() {
+        let mut kgen = KeygenCtx::new(c"RSA").unwrap();
+        let key = kgen.generate().unwrap();
+        let signer = RawSigner::new(&key, None).unwrap();
+
+        // Query the default RSA padding mode; OpenSSL defaults to "pkcs1".
+        // Provide a placeholder string of length >= the longest padding mode name.
+        let placeholder = c"00000000000000000000000000000000"; // 32 chars
+        let mut params = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_utf8_string(c"pad-mode", placeholder)
+            .unwrap()
+            .build()
+            .unwrap();
+        signer.get_params(&mut params).unwrap();
+        // The returned pad-mode must be a non-empty string.
+        let mode = params.get_utf8_string(c"pad-mode").unwrap();
+        assert!(
+            !mode.to_bytes().is_empty(),
+            "RSA pad-mode must be non-empty"
+        );
     }
 
     /// `Pkey<Public>::from_pem_in` loads a public key within an explicit `LibCtx`.

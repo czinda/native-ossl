@@ -4,6 +4,11 @@ Append-only record of ingests, queries, and updates.
 
 <!-- wiki-ingest appends entries here -->
 
+## [2026-04-18] wrap | Low-effort getters: EVP_PKEY_get_size, ASN1_TIME_to_tm, RAND_get0_primary (PR #8)
+
+- Pages updated: [[topics/priority-gaps]]
+- Key finding: All three low-effort, high-value gaps closed. `Pkey::max_output_size()` for buffer sizing before signing; `X509::not_before_tm()` / `not_after_tm()` returning a new `BrokenDownTime` struct for timestamp arithmetic without a datetime crate; `RandCtx::primary()` completing the global DRBG accessor trio alongside `public()` and `private_global()`.
+
 ## [2026-04-18] wrap | OBJ_nid2sn + OBJ_nid2ln → nid_to_short/long_name (PR #7)
 
 - Pages updated: [[topics/priority-gaps]], [[topics/sigalg-determination]], [[concepts/provider-key-nid-comparison]]

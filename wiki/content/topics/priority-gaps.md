@@ -140,15 +140,20 @@ not yet exposed:
 
 ## Summary by effort
 
-**Resolved since last report** (wrapped in PRs #4, #5, and #7):
+**Resolved since last report** (wrapped in PRs #4, #5, #7, and #8):
 - `EVP_MD_CTX_get0_md` → `DigestCtx::alg()` (PR #4)
 - `OBJ_sn2nid` → `nid_from_short_name()`, `OBJ_txt2nid` → `nid_from_text()` (PR #5)
 - `X509_get_serialNumber` → `X509::serial_number_bytes()` (PR #5)
 - `X509_get0_pubkey` → `X509::public_key_is_a()` / `X509::public_key_bits()` (PR #5)
 - `OBJ_nid2sn` → `nid_to_short_name()`, `OBJ_nid2ln` → `nid_to_long_name()` (PR #7)
+- `EVP_PKEY_get_size` → `Pkey::max_output_size()` (PR #8)
+- `ASN1_TIME_to_tm` → `X509::not_before_tm()` / `not_after_tm()` (PR #8)
+- `RAND_get0_primary` → `RandCtx::primary()` (PR #8)
 
-**Low effort, high value** (introspection getters, already have parallel wrapped functions):
-- `EVP_PKEY_get_size`, `ASN1_TIME_to_tm`, `RAND_get0_primary`
+**Low effort, high value** — all resolved in PR #8:
+- `EVP_PKEY_get_size` → `Pkey::max_output_size() -> usize`
+- `ASN1_TIME_to_tm` → `X509::not_before_tm()` / `X509::not_after_tm()` returning `BrokenDownTime`
+- `RAND_get0_primary` → `RandCtx::primary() -> Result<GlobalRandCtx>` (`#[cfg(ossl320)]`)
 
 **Newly identified — not yet bound** (needed for provider-aware certificate inspection):
 - `X509_get_signature_info` — splits signature algorithm into mdnid + pknid + secbits

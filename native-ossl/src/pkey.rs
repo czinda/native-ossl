@@ -227,8 +227,13 @@ impl<T: HasParams> Pkey<T> {
             .iter()
             .position(|&b| b == 0)
             .map_or(&buf[..], |pos| &buf[..pos]);
-        // "none" or empty string means the algorithm has no separate digest.
-        if name_bytes.is_empty() || name_bytes.eq_ignore_ascii_case(b"none") {
+        // "none", "UNDEF", or empty string means no separate digest.
+        // OpenSSL 3.5+ returns "UNDEF" for algorithms like Ed25519 that do
+        // their own internal hashing without a caller-supplied digest.
+        if name_bytes.is_empty()
+            || name_bytes.eq_ignore_ascii_case(b"none")
+            || name_bytes.eq_ignore_ascii_case(b"undef")
+        {
             return Ok(None);
         }
         let name = std::str::from_utf8(name_bytes)

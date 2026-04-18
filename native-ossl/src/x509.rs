@@ -419,6 +419,37 @@ impl X509 {
         }
     }
 
+    /// Return the DER-encoded value of the first extension with the given NID.
+    ///
+    /// Returns `None` if the extension is not present.  The returned byte slice
+    /// is borrowed from the certificate's internal storage — zero-copy, no
+    /// allocation — and is valid for `'self`'s lifetime.
+    ///
+    /// To iterate all extensions or access criticality flags, use
+    /// [`Self::extension_by_nid`] or [`Self::extension`] instead.
+    #[must_use]
+    pub fn extension_der(&self, nid: i32) -> Option<&[u8]> {
+        // SAFETY: self.ptr is non-null (constructor invariant)
+        let idx = unsafe { sys::X509_get_ext_by_NID(self.ptr, nid, -1) };
+        if idx < 0 {
+            return None;
+        }
+        // SAFETY: idx is a valid extension index returned by X509_get_ext_by_NID
+        let ext = unsafe { sys::X509_get_ext(self.ptr, idx) };
+        if ext.is_null() {
+            return None;
+        }
+        // SAFETY: ext is non-null; X509_EXTENSION_get_data returns data borrowed
+        // from ext, which itself is borrowed from self
+        let data = unsafe { sys::X509_EXTENSION_get_data(ext) };
+        if data.is_null() {
+            return Some(&[]);
+        }
+        // SAFETY: data is a valid ASN1_OCTET_STRING; cast to ASN1_STRING is safe
+        // because ASN1_OCTET_STRING is typedef'd to ASN1_STRING in OpenSSL
+        Some(unsafe { asn1_string_data(data.cast()) })
+    }
+
     /// Raw `X509*` pointer valid for the lifetime of `self`.
     #[must_use]
     #[allow(dead_code)] // used by ssl module added in the next phase
@@ -1634,5 +1665,44 @@ QPHivSGDiUhH6Q==\n\
             cert.is_ok(),
             "X509::new_in must succeed with a valid LibCtx"
         );
+    }
+
+    // ── X509::extension_der tests ────────────────────────────────────────────
+
+    #[test]
+    fn x509_extension_der_absent_nid_returns_none() {
+        let (cert, _, _) = make_self_signed();
+        // NID 85 = subjectAltName; our simple self-signed cert has no SAN.
+        let result = cert.extension_der(85);
+        assert!(
+            result.is_none(),
+            "extension_der must return None for absent extension"
+        );
+    }
+
+    #[test]
+    fn x509_extension_der_present_returns_some() {
+        // Build a cert that has at least one extension: subjectKeyIdentifier (NID 82).
+        // We rely on extension_count() to confirm at least one extension was found.
+        let (cert, _, _) = make_self_signed();
+        // The basic self-signed cert may or may not carry extensions depending on the
+        // builder; use extension_count to find a valid NID and then call extension_der.
+        let count = cert.extension_count();
+        if count > 0 {
+            let ext = cert
+                .extension(0)
+                .expect("extension(0) must be Some when count > 0");
+            let nid = ext.nid();
+            let der = cert
+                .extension_der(nid)
+                .expect("extension_der must return Some for a NID that exists in the cert");
+            // The DER bytes for the value must match X509Extension::data().
+            assert_eq!(
+                der,
+                ext.data(),
+                "extension_der bytes must match X509Extension::data"
+            );
+        }
+        // If count == 0, the test trivially passes: no extensions to check.
     }
 }

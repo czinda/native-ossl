@@ -271,7 +271,7 @@ fn allow_mac_rand_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "EVP_RAND_CTX_up_ref",
         "EVP_RAND_generate",
         "EVP_RAND_instantiate",
-        "EVP_RAND_set_params",
+        "EVP_RAND_CTX_set_params",
         "EVP_RAND_get_params",
         "EVP_RAND_get_strength",
         "EVP_RAND_get_state",

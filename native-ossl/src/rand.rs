@@ -338,6 +338,19 @@ impl RandCtx {
         }
     }
 
+    /// Set DRBG parameters (e.g. reseed interval, additional input length).
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `EVP_RAND_CTX_set_params` fails.
+    pub fn set_params(&mut self, params: &crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - params.as_ptr() is valid for the duration of this call
+        // - &mut self ensures exclusive access
+        crate::ossl_call!(sys::EVP_RAND_CTX_set_params(self.ptr, params.as_ptr()))
+    }
+
     /// Return a reference to the process-wide **public** DRBG.
     ///
     /// The returned [`GlobalRandCtx`] does **not** free the pointer when dropped —
@@ -550,5 +563,30 @@ mod tests {
         ctx.generate(&mut b, &req).unwrap();
         // Two consecutive generates should produce different output.
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn rand_ctx_set_params_strength() {
+        let alg = RandAlg::fetch(c"CTR-DRBG", None).unwrap();
+        let mut ctx = RandCtx::new(&alg, None).unwrap();
+        // Configure AES-128-CTR so instantiation succeeds against SEED-SRC.
+        let inst_params = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_utf8_string(c"cipher", c"AES-128-CTR")
+            .unwrap()
+            .build()
+            .unwrap();
+        ctx.instantiate(128, false, Some(&inst_params)).unwrap();
+
+        // Build a params array with OSSL_DRBG_PARAM_RESEED_REQUESTS.
+        // The key is "reseed_requests" — after instantiation this should be
+        // accepted by EVP_RAND_set_params without error.
+        let set_p = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_uint(c"reseed_requests", 512)
+            .unwrap()
+            .build()
+            .unwrap();
+        ctx.set_params(&set_p).expect("set_params should succeed");
     }
 }

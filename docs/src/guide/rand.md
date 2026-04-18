@@ -84,6 +84,13 @@ impl RandCtx {
     /// Current lifecycle state of this DRBG instance.
     pub fn state(&self) -> RandState;
 
+    /// Set DRBG parameters after instantiation (e.g. reseed interval,
+    /// additional input length). Write counterpart to the read-side
+    /// `RandAlg::params_strength` / `EVP_RAND_get_params` pattern.
+    ///
+    /// Common keys: `"reseed_requests"` (u32), `"reseed_time_interval"` (u32).
+    pub fn set_params(&mut self, params: &Params<'_>) -> Result<(), ErrorStack>;
+
     // ── Global DRBG accessors (OpenSSL 3.2+) ──────────────────────────────────
 
     /// Borrow the process-wide public DRBG. Does not free the pointer on drop.

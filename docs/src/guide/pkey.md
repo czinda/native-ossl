@@ -44,6 +44,17 @@ impl<T: HasParams> Pkey<T> {
     /// Fill values into a pre-prepared mutable query array.
     /// Wraps EVP_PKEY_get_params. Works for all key roles.
     pub fn get_params(&self, params: &mut Params<'_>) -> Result<(), ErrorStack>;
+
+    /// Returns the default digest algorithm name for this key, or None if the
+    /// key type mandates no external digest (e.g. Ed25519, ML-DSA, SLH-DSA).
+    ///
+    /// Wraps EVP_PKEY_get_default_digest_name. Both return-value 1 (optional digest)
+    /// and 2 (mandatory digest) are treated as success. "none" or empty string
+    /// maps to None.
+    ///
+    /// Requires T: HasPublic (i.e. Pkey<Public> or Pkey<Private>).
+    pub fn default_digest_name(&self) -> Result<Option<String>, ErrorStack>
+    where T: HasPublic;
 }
 ```
 
@@ -880,3 +891,11 @@ assert_eq!(shared, result.shared_secret);
   the *context* (available immediately after `keygen_init`, before a key exists);
   `Pkey::get_params` reads from the *generated key object* (available only after
   `generate`). Use the key-object variant for `security-bits` and other key properties.
+- **`default_digest_name()` returns `None` for pre-hash algorithms** — For
+  Ed25519, ML-DSA, and SLH-DSA the key type performs all hashing internally and
+  there is no separate digest step.  `default_digest_name()` returns `None` in
+  that case, and callers should pass `digest: None` in `SignInit` (or omit the
+  digest argument entirely).  For RSA and ECDSA keys it returns a `Some(name)`
+  (typically `"SHA256"`) which can be fetched via `DigestAlg::fetch` and passed to
+  `Signer::new` or `DigestSignInit_ex`.  Check this value before deciding whether
+  to supply a digest to `DigestSign` — supplying a digest to Ed25519 is an error.

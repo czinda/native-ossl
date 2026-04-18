@@ -188,6 +188,54 @@ impl<T: HasParams> Pkey<T> {
         buf.truncate(usize::try_from(written).unwrap_or(0));
         Ok(buf)
     }
+
+    /// Returns the default digest algorithm name for this key, or `None` if the
+    /// key type mandates no external digest (e.g. Ed25519, ML-DSA).
+    ///
+    /// Wraps `EVP_PKEY_get_default_digest_name`.  The function returns 1 when the
+    /// digest is optional and 2 when it is mandatory; both are treated as success.
+    /// When the key's algorithm performs its own internal hashing (Ed25519, ML-DSA,
+    /// SLH-DSA), OpenSSL writes `"none"` or an empty string — both map to `Ok(None)`.
+    ///
+    /// Callers should check this before deciding whether to pass a digest to
+    /// `DigestSign` / `DigestVerify`: if `default_digest_name()` returns `None`,
+    /// pass `digest: None` in `SignInit`; otherwise pass the returned name.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if OpenSSL cannot determine the digest.
+    pub fn default_digest_name(&self) -> Result<Option<String>, ErrorStack>
+    where
+        T: HasPublic,
+    {
+        // SAFETY: self.ptr is a valid non-null EVP_PKEY* (constructor invariant).
+        // EVP_PKEY_get_default_digest_name writes a NUL-terminated C string into
+        // mdname and returns >= 1 on success.
+        let mut buf = [0u8; 64];
+        let rc = unsafe {
+            sys::EVP_PKEY_get_default_digest_name(
+                self.ptr,
+                buf.as_mut_ptr().cast::<std::ffi::c_char>(),
+                buf.len(),
+            )
+        };
+        if rc < 1 {
+            return Err(ErrorStack::drain());
+        }
+        // Find the NUL terminator.
+        let name_bytes = buf
+            .iter()
+            .position(|&b| b == 0)
+            .map_or(&buf[..], |pos| &buf[..pos]);
+        // "none" or empty string means the algorithm has no separate digest.
+        if name_bytes.is_empty() || name_bytes.eq_ignore_ascii_case(b"none") {
+            return Ok(None);
+        }
+        let name = std::str::from_utf8(name_bytes)
+            .map_err(|_| ErrorStack::drain())?
+            .to_owned();
+        Ok(Some(name))
+    }
 }
 
 // ── PEM loading — private key ─────────────────────────────────────────────────
@@ -2375,5 +2423,39 @@ mod tests {
 
         // Sanity: key is usable for verification.
         assert!(!pub_key.to_pem().unwrap().is_empty());
+    }
+
+    /// Ed25519 has no separate digest — `default_digest_name()` must return `Ok(None)`.
+    #[test]
+    fn pkey_default_digest_name_ed25519() {
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let key = kgen.generate().unwrap();
+        let result = key.default_digest_name().unwrap();
+        assert_eq!(
+            result, None,
+            "Ed25519 performs its own internal hashing; expected no external digest"
+        );
+    }
+
+    /// RSA with a default digest should return `Ok(Some(name))` with a non-empty name.
+    #[test]
+    fn pkey_default_digest_name_rsa() {
+        let mut kgen = KeygenCtx::new(c"RSA").unwrap();
+        let key = kgen.generate().unwrap();
+        let result = key.default_digest_name().unwrap();
+        assert!(
+            result.is_some(),
+            "RSA key should have a default digest name; got None"
+        );
+        let name = result.unwrap();
+        assert!(
+            !name.is_empty(),
+            "RSA default digest name must not be empty"
+        );
+        // OpenSSL 3.x reports SHA256 (or SHA-256) as the RSA default digest.
+        assert!(
+            name.to_ascii_uppercase().contains("SHA"),
+            "Expected a SHA-family digest name, got: {name}"
+        );
     }
 }

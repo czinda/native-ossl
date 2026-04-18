@@ -548,6 +548,47 @@ impl Pkey<Public> {
         Ok(unsafe { Pkey::from_ptr(ptr) })
     }
 
+    /// Load a `SubjectPublicKeyInfo` DER public key using an explicit library context.
+    ///
+    /// Wraps `d2i_PUBKEY_ex` — unlike [`from_der`](Self::from_der) (which uses a
+    /// `BIO`), this function passes the raw byte pointer directly so that the
+    /// key's internal algorithm fetch is bound to `ctx`'s provider set.  Use
+    /// this when the loaded key will be used for EVP operations inside an isolated
+    /// (e.g. FIPS) context.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the DER bytes are malformed or the algorithm is not
+    /// available in `ctx`.
+    pub fn from_der_in(ctx: &Arc<crate::lib_ctx::LibCtx>, der: &[u8]) -> Result<Self, ErrorStack> {
+        let mut ptr = der.as_ptr();
+        // SAFETY:
+        // - Non-null: `der.as_ptr()` is always valid for a shared slice (even if
+        //   zero-length; OpenSSL rejects zero-length DER before dereferencing).
+        // - `ctx.as_ptr()` is non-null by `LibCtx` constructor invariant; `ctx`
+        //   is kept alive by the `&Arc<LibCtx>` borrow for the entire call.
+        // - Lifetime: `ptr` points into `der` which lives for the call duration;
+        //   OpenSSL reads at most `der.len()` bytes before returning.
+        // - Exclusivity / no data races: `der` is a shared immutable borrow; no
+        //   other thread can mutate it.  `ptr` is a local stack copy — OpenSSL's
+        //   write to `*pp` touches only this variable, not the original slice.
+        let pkey = unsafe {
+            sys::d2i_PUBKEY_ex(
+                std::ptr::null_mut(),
+                std::ptr::addr_of_mut!(ptr),
+                i64::try_from(der.len()).unwrap_or(i64::MAX),
+                ctx.as_ptr(),
+                std::ptr::null(),
+            )
+        };
+        if pkey.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        // SAFETY: `pkey` is non-null and freshly allocated by OpenSSL; we take
+        // exclusive ownership of the reference count.
+        Ok(unsafe { Pkey::from_ptr(pkey) })
+    }
+
     /// Serialise the public key to PEM.
     ///
     /// # Errors
@@ -2526,6 +2567,29 @@ mod tests {
         assert!(
             key.public_eq(&key2),
             "reloaded private key must equal original"
+        );
+    }
+
+    /// `Pkey::<Public>::from_der_in` — round-trip through `public_key_to_der`
+    /// (`SubjectPublicKeyInfo`) and back via the LibCtx-aware `from_der_in`.
+    #[test]
+    fn pkey_public_from_der_in_ed25519() {
+        let ctx = Arc::new(crate::lib_ctx::LibCtx::new().unwrap());
+
+        let priv_key = KeygenCtx::new(c"ED25519").unwrap().generate().unwrap();
+        let pub_key = Pkey::<Public>::from(priv_key.clone());
+
+        // Serialise the public key to SubjectPublicKeyInfo DER.
+        let der = pub_key.public_key_to_der().unwrap();
+        assert!(!der.is_empty());
+
+        // Reload via the LibCtx-aware path.
+        let pub_key2 = Pkey::<Public>::from_der_in(&ctx, &der).unwrap();
+
+        // Must match the original private key's public component.
+        assert!(
+            priv_key.public_eq(&pub_key2),
+            "reloaded public key must equal original"
         );
     }
 }

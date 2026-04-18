@@ -116,6 +116,12 @@ impl Pkey<Public> {
     /// Load from DER (SubjectPublicKeyInfo).
     pub fn from_der(der: &[u8]) -> Result<Self, ErrorStack>;
 
+    /// Load SubjectPublicKeyInfo DER using an explicit library context.
+    /// Wraps d2i_PUBKEY_ex so the key's algorithm fetch is bound to ctx's
+    /// provider set. Use when the key will be used with EVP operations in
+    /// an isolated (e.g. FIPS) context.
+    pub fn from_der_in(ctx: &Arc<LibCtx>, der: &[u8]) -> Result<Self, ErrorStack>;
+
     /// Serialize to PEM.
     pub fn to_pem(&self) -> Result<Vec<u8>, ErrorStack>;
 }

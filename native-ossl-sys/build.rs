@@ -296,6 +296,7 @@ fn allow_pkey_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "EVP_PKEY_is_a",
         "EVP_PKEY_get_params",
         "EVP_PKEY_eq",
+        "EVP_PKEY_get_default_digest_name",
         "d2i_PrivateKey_bio",
         "d2i_PUBKEY_bio",
         "d2i_AutoPrivateKey_ex",

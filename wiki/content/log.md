@@ -4,6 +4,11 @@ Append-only record of ingests, queries, and updates.
 
 <!-- wiki-ingest appends entries here -->
 
+## [2026-04-18] wrap | Parallel batch PRs #10–#13: RAND/SSL/BIO/OCSP medium gaps
+
+- Pages updated: [[topics/priority-gaps]]
+- Key finding: Four parallel agents closed 16 more bound-but-unwrapped functions. `RandAlg::params_strength()` (PR #10) reads algorithm-level DRBG strength via OSSL_PARAM pattern. `Ssl::session()` (PR #11) adds a zero-refcount-bump borrowed session view using `ManuallyDrop` + `PhantomData` lifetime. `Bio` public read/write/chain API (PR #12, 7 functions, `BorrowedBio<'a>`) and new `docs/src/guide/bio.md`. OCSP responder API (PR #13, 6 functions) including `OcspRevokeReason` enum with RFC 5280 reason codes and `BorrowedOcspSingleResp<'a>` lifetime-safe accessor.
+
 ## [2026-04-18] wrap | EVP MAC CTX getters: EVP_MAC_CTX_get_block_size + EVP_MAC_CTX_get0_mac (PR #9)
 
 - Pages updated: [[topics/priority-gaps]]

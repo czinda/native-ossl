@@ -925,6 +925,47 @@ impl X509Crl {
     }
 }
 
+// ── OBJ — NID lookup free functions ──────────────────────────────────────────
+
+/// Look up a NID by its short name (e.g. `c"sha256"`, `c"rsaEncryption"`).
+///
+/// Returns `None` if the name is not in OpenSSL's object table.
+#[must_use]
+pub fn nid_from_short_name(sn: &CStr) -> Option<i32> {
+    // SAFETY:
+    // - sn.as_ptr() is valid, non-null, and NUL-terminated for the duration of
+    //   this call (CStr invariant)
+    // - OBJ_sn2nid performs a read-only table lookup; it does not retain the pointer
+    // - no mutable global state is accessed
+    let nid = unsafe { sys::OBJ_sn2nid(sn.as_ptr()) };
+    if nid == 0 {
+        None
+    } else {
+        Some(nid)
+    }
+}
+
+/// Look up a NID by OID text or short name.
+///
+/// Accepts dotted decimal (e.g. `c"2.16.840.1.101.3.4.2.1"`) or a short name
+/// (e.g. `c"sha256"`).
+///
+/// Returns `None` if the string is not recognised by OpenSSL.
+#[must_use]
+pub fn nid_from_text(s: &CStr) -> Option<i32> {
+    // SAFETY:
+    // - s.as_ptr() is valid, non-null, and NUL-terminated for the duration of
+    //   this call (CStr invariant)
+    // - OBJ_txt2nid performs a read-only table lookup; it does not retain the pointer
+    // - no mutable global state is accessed
+    let nid = unsafe { sys::OBJ_txt2nid(s.as_ptr()) };
+    if nid == 0 {
+        None
+    } else {
+        Some(nid)
+    }
+}
+
 // ── Private helpers ───────────────────────────────────────────────────────────
 
 /// Convert an `ASN1_TIME*` to a human-readable string via `ASN1_TIME_print`.
@@ -1184,4 +1225,44 @@ QPHivSGDiUhH6Q==\n\
         let crl2 = crl.clone();
         assert_eq!(crl.to_der().unwrap(), crl2.to_der().unwrap());
     }
+
+    // ── nid_from_short_name / nid_from_text tests ────────────────────────────
+
+    #[test]
+    fn x509_nid_from_short_name_known() {
+        // sha256 → NID 672 in current OpenSSL; we just check it is non-None.
+        let nid = nid_from_short_name(c"sha256");
+        assert!(nid.is_some(), "sha256 should be a known short name");
+        // commonName (CN) has stable NID 13 across all OpenSSL versions.
+        assert_eq!(nid_from_short_name(c"CN"), Some(13));
+    }
+
+    #[test]
+    fn x509_nid_from_short_name_unknown() {
+        assert_eq!(nid_from_short_name(c"not-a-real-algorithm-xyz"), None);
+    }
+
+    #[test]
+    fn x509_nid_from_text_dotted_oid() {
+        // 2.5.4.3 is commonName — NID 13.
+        assert_eq!(nid_from_text(c"2.5.4.3"), Some(13));
+    }
+
+    #[test]
+    fn x509_nid_from_text_short_name() {
+        // OBJ_txt2nid also accepts short names.
+        let via_sn = nid_from_short_name(c"sha256");
+        let via_txt = nid_from_text(c"sha256");
+        assert_eq!(
+            via_sn, via_txt,
+            "short-name lookup must agree between OBJ_sn2nid and OBJ_txt2nid"
+        );
+    }
+
+    #[test]
+    fn x509_nid_from_text_unknown() {
+        assert_eq!(nid_from_text(c"9.9.9.9.9.9.9.9"), None);
+    }
+
+
 }

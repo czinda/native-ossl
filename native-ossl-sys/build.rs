@@ -445,6 +445,7 @@ fn allow_x509_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "X509_NAME_new",
         "X509_NAME_add_entry_by_txt",
         "OBJ_nid2sn",
+        "OBJ_nid2ln",
         "OBJ_obj2nid",
         "OBJ_txt2nid",
         "OBJ_sn2nid",

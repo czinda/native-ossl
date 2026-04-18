@@ -991,7 +991,7 @@ impl X509Crl {
     }
 }
 
-// ── OBJ — NID lookup free functions ──────────────────────────────────────────
+// ── NID ↔ name free functions ────────────────────────────────────────────────
 
 /// Look up a NID by its short name (e.g. `c"sha256"`, `c"rsaEncryption"`).
 ///
@@ -1030,6 +1030,50 @@ pub fn nid_from_text(s: &CStr) -> Option<i32> {
     } else {
         Some(nid)
     }
+}
+
+/// Look up the short name for a NID (e.g. `13` → `"CN"`, `672` → `"SHA256"`).
+///
+/// Returns `None` if the NID is not in OpenSSL's object table.
+///
+/// The returned string points to OpenSSL's static object table; its lifetime
+/// is `'static` and no allocation is performed.
+///
+/// Use this together with [`Pkey::is_a`] to perform provider-aware key-type
+/// comparison: `pkey.is_a(nid_to_short_name(pknid)?)`.
+#[must_use]
+pub fn nid_to_short_name(nid: i32) -> Option<&'static CStr> {
+    // SAFETY:
+    // - nid is a plain integer; no pointer arguments
+    // - OBJ_nid2sn returns a pointer into OpenSSL's static OBJ table, valid
+    //   for the lifetime of the process ('static); it never allocates
+    // - no mutable state is accessed; this is a read-only table lookup
+    let ptr = unsafe { sys::OBJ_nid2sn(nid) };
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: ptr is non-null (checked above) and points to a NUL-terminated
+    // string in OpenSSL's static object table
+    Some(unsafe { CStr::from_ptr(ptr) })
+}
+
+/// Look up the long name for a NID (e.g. `13` → `"commonName"`).
+///
+/// Returns `None` if the NID is not in OpenSSL's object table.
+///
+/// The returned string points to OpenSSL's static object table; its lifetime
+/// is `'static` and no allocation is performed.
+#[must_use]
+pub fn nid_to_long_name(nid: i32) -> Option<&'static CStr> {
+    // SAFETY: same as nid_to_short_name — plain integer argument, result
+    // points to static storage in OpenSSL's OBJ table
+    let ptr = unsafe { sys::OBJ_nid2ln(nid) };
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: ptr is non-null (checked above) and points to a NUL-terminated
+    // string in OpenSSL's static object table
+    Some(unsafe { CStr::from_ptr(ptr) })
 }
 
 // ── Private helpers ───────────────────────────────────────────────────────────
@@ -1377,5 +1421,38 @@ QPHivSGDiUhH6Q==\n\
         let owned_bits = cert.public_key().unwrap().bits();
         let borrow_bits = cert.public_key_bits().unwrap();
         assert_eq!(owned_bits, borrow_bits);
+    }
+
+    // ── nid_to_short_name / nid_to_long_name tests ───────────────────────────
+
+    #[test]
+    fn nid_to_short_name_known_nid() {
+        // NID 13 is "CN" (commonName) in all OpenSSL versions.
+        let sn = nid_to_short_name(13).expect("NID 13 must be known");
+        assert_eq!(sn.to_bytes(), b"CN");
+    }
+
+    #[test]
+    fn nid_to_long_name_known_nid() {
+        let ln = nid_to_long_name(13).expect("NID 13 must be known");
+        assert_eq!(ln.to_bytes(), b"commonName");
+    }
+
+    #[test]
+    fn nid_to_short_name_unknown_nid() {
+        // A very large NID that is guaranteed not to be in the table.
+        assert!(nid_to_short_name(i32::MAX).is_none());
+    }
+
+    #[test]
+    fn nid_to_long_name_unknown_nid() {
+        assert!(nid_to_long_name(i32::MAX).is_none());
+    }
+
+    #[test]
+    fn nid_to_short_name_sha256() {
+        // SHA-256 has NID 672 in OpenSSL; short name is "SHA256".
+        let sn = nid_to_short_name(672).expect("NID 672 (SHA256) must be known");
+        assert_eq!(sn.to_bytes(), b"SHA256");
     }
 }

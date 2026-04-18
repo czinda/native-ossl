@@ -268,6 +268,12 @@ impl KdfCtx {
 
     /// Derive key material. Parameters are supplied at derive time.
     pub fn derive(&mut self, out: &mut [u8], params: &Params<'_>) -> Result<(), ErrorStack>;
+
+    /// Update parameters on this context without destroying and recreating it.
+    ///
+    /// Wraps `EVP_KDF_CTX_set_params`. Useful for changing HKDF mode (e.g.
+    /// extract-only vs. expand-only) or updating salt/key between derivations.
+    pub fn set_params(&mut self, params: &Params<'_>) -> Result<(), ErrorStack>;
 }
 ```
 
@@ -443,6 +449,14 @@ ctx.derive(&mut out, &params)?;
 - **`EVP_KDF`, not `EVP_PKEY_CTX`** — earlier versions of OpenSSL used
   `EVP_PKEY_CTX` in derive mode for KDFs. OpenSSL 3.x provides the dedicated
   `EVP_KDF` API, which has a cleaner parameter interface.
+- **Re-parameterisation vs. rebuild** — `KdfCtx::set_params` wraps
+  `EVP_KDF_CTX_set_params`, allowing algorithm-specific parameters (e.g. HKDF
+  mode, salt, key) to be updated on an existing context without destroying and
+  recreating it. This avoids the overhead of a `KdfAlg::fetch` + `KdfCtx::new`
+  cycle and is the correct approach when performing multiple derivations with the
+  same algorithm but different parameters. The typed builders (`HkdfBuilder`, etc.)
+  always create a fresh context; use `KdfCtx` directly when re-parameterisation
+  matters.
 - **Builders are consumed by `derive`** — create a new builder for each derivation.
   This prevents accidental reuse of parameters from a previous call.
 - **No context stored in builder** — `KdfAlg` and `KdfCtx` are created inside

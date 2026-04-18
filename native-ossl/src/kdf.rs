@@ -91,6 +91,24 @@ impl KdfCtx {
             params.as_ptr()
         ))
     }
+
+    /// Update parameters on this KDF context without destroying it.
+    ///
+    /// Use this to change algorithm-specific settings (e.g. HKDF mode, salt)
+    /// on an already-initialised context instead of creating a new one.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `EVP_KDF_CTX_set_params` fails (e.g. unknown key,
+    /// type mismatch, or the algorithm does not support the parameter).
+    pub fn set_params(&mut self, params: &crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - params.as_ptr() is valid for the duration of this call
+        // - &mut self ensures exclusive access; no concurrent reads or writes
+        crate::ossl_call!(sys::EVP_KDF_CTX_set_params(self.ptr, params.as_ptr()))
+    }
+
 }
 
 impl Drop for KdfCtx {
@@ -957,4 +975,70 @@ mod tests {
             .unwrap();
         assert_ne!(k1, k2);
     }
+
+    /// `set_params` allows re-parameterising an HKDF context in place.
+    ///
+    /// We derive in `ExtractAndExpand` mode, then use `set_params` to switch the
+    /// same context to `ExpandOnly` mode (supplying a fresh IKM as the PRK) and
+    /// derive again.  The two outputs must differ because the derivation modes are
+    /// different.
+    #[test]
+    fn kdf_set_params_hkdf_mode() {
+        use crate::params::ParamBuilder;
+
+        let digest = DigestAlg::fetch(c"SHA2-256", None).unwrap();
+        let name_ptr = unsafe { sys::OBJ_nid2sn(digest.nid()) };
+        assert!(!name_ptr.is_null());
+        let name = unsafe { std::ffi::CStr::from_ptr(name_ptr) };
+
+        let ikm = [0x0b_u8; 32];
+        let salt = b"test-salt-value!";
+        let info = b"test-info-value!";
+
+        // First derivation: ExtractAndExpand (mode = 0).
+        let params1 = ParamBuilder::new()
+            .unwrap()
+            .push_utf8_string(c"digest", name)
+            .unwrap()
+            .push_uint(c"mode", HkdfMode::ExtractAndExpand.as_uint())
+            .unwrap()
+            .push_octet_slice(c"key", &ikm)
+            .unwrap()
+            .push_octet_slice(c"salt", salt)
+            .unwrap()
+            .push_octet_slice(c"info", info)
+            .unwrap()
+            .build()
+            .unwrap();
+
+        let alg = KdfAlg::fetch(c"HKDF").unwrap();
+        let mut ctx = KdfCtx::new(&alg).unwrap();
+
+        let mut out1 = [0u8; 32];
+        ctx.derive(&mut out1, &params1).unwrap();
+
+        // Re-parameterise in place: switch to ExpandOnly (mode = 2).
+        // In ExpandOnly mode the "key" is treated as an already-extracted PRK.
+        let params2 = ParamBuilder::new()
+            .unwrap()
+            .push_utf8_string(c"digest", name)
+            .unwrap()
+            .push_uint(c"mode", HkdfMode::ExpandOnly.as_uint())
+            .unwrap()
+            .push_octet_slice(c"key", &ikm)
+            .unwrap()
+            .push_octet_slice(c"info", info)
+            .unwrap()
+            .build()
+            .unwrap();
+
+        ctx.set_params(&params2).unwrap();
+
+        let mut out2 = [0u8; 32];
+        ctx.derive(&mut out2, &params2).unwrap();
+
+        // The two outputs must differ: different modes produce different keys.
+        assert_ne!(out1, out2, "ExtractAndExpand and ExpandOnly must differ");
+    }
+
 }

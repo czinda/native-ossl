@@ -10,6 +10,7 @@
 - [Error Handling](guide/error-handling.md)
 - [Library Contexts](guide/lib-ctx.md)
 - [Parameters](guide/params.md)
+- [BIO — I/O Abstraction](guide/bio.md)
 - [Digests](guide/digest.md)
 - [Symmetric Encryption](guide/cipher.md)
 - [Message Authentication](guide/mac.md)

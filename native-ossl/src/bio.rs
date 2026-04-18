@@ -1,6 +1,6 @@
-//! BIO wrappers — `MemBio`, `MemBioBuf<'a>`, `Bio`.
+//! BIO wrappers — `MemBio`, `MemBioBuf<'a>`, `Bio`, `BorrowedBio<'_>`.
 //!
-//! BIOs are OpenSSL's generic I/O abstraction.  This module exposes three types:
+//! BIOs are OpenSSL's generic I/O abstraction.  This module exposes four types:
 //!
 //! - [`MemBio`] — a writable, growable in-memory BIO (`BIO_s_mem()`).  Used for
 //!   encoding output (PEM, DER).  Call `data()` after writing to read the result
@@ -11,12 +11,16 @@
 //!
 //! - [`Bio`] — shared ownership wrapper around a raw `BIO*`.  Used when OpenSSL
 //!   needs a `BIO` that outlives the immediate call (e.g. TLS `SSL_set_bio`).
-//!   Supports synchronous I/O (read/write).
+//!   Supports read/write I/O and BIO chain operations.
+//!
+//! - [`BorrowedBio<'_>`] — a non-owning view of a `BIO*` returned by chain
+//!   walk operations (`BIO_next`, `BIO_find_type`).  Does **not** free on drop.
 
 use crate::error::ErrorStack;
 use native_ossl_sys as sys;
 use std::marker::PhantomData;
 use std::mem::ManuallyDrop;
+use std::os::raw::c_int;
 use std::ptr;
 
 // ── MemBio — writable in-memory BIO ──────────────────────────────────────────
@@ -320,6 +324,56 @@ impl Bio {
             Some(Bio { ptr: next })
         }
     }
+
+    /// Return a borrowed view of the next BIO in the chain without consuming `self`.
+    ///
+    /// The returned [`BorrowedBio`] is valid for the lifetime of `self` and does
+    /// **not** free the underlying pointer when dropped.
+    ///
+    /// Returns `None` if `self` is the last (or only) BIO in the chain.
+    ///
+    /// Corresponds to `BIO_next(self)`.
+    #[must_use]
+    pub fn next(&self) -> Option<BorrowedBio<'_>> {
+        // SAFETY: `self.ptr` is a valid, non-null BIO*.  BIO_next returns a borrowed
+        //         pointer whose lifetime is tied to the chain — expressed here via `'_`.
+        let next = unsafe { sys::BIO_next(self.ptr) };
+        if next.is_null() {
+            None
+        } else {
+            Some(BorrowedBio {
+                inner: ManuallyDrop::new(Bio { ptr: next }),
+                _marker: PhantomData,
+            })
+        }
+    }
+
+    /// Search the chain for the first BIO of the given `bio_type`.
+    ///
+    /// `bio_type` is one of the `BIO_TYPE_*` integer constants from OpenSSL
+    /// (e.g. `BIO_TYPE_MEM = 8`, `BIO_TYPE_BIO = 19`).
+    ///
+    /// Returns a borrowed view of the matching BIO, or `None` if none is found.
+    ///
+    /// Corresponds to `BIO_find_type(self, bio_type)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `None` if no BIO of the requested type exists in the chain.
+    #[must_use]
+    pub fn find_type(&self, bio_type: c_int) -> Option<BorrowedBio<'_>> {
+        // SAFETY: `self.ptr` is a valid, non-null BIO*; `bio_type` is a plain integer.
+        //         The returned pointer is borrowed from the chain; lifetime tied to `self`.
+        let found = unsafe { sys::BIO_find_type(self.ptr, bio_type) };
+        if found.is_null() {
+            None
+        } else {
+            Some(BorrowedBio {
+                inner: ManuallyDrop::new(Bio { ptr: found }),
+                _marker: PhantomData,
+            })
+        }
+    }
 }
 
 impl Clone for Bio {
@@ -338,6 +392,37 @@ impl Drop for Bio {
 // SAFETY: `BIO_up_ref` / `BIO_free` are thread-safe for memory BIOs.
 unsafe impl Send for Bio {}
 unsafe impl Sync for Bio {}
+
+// ── BorrowedBio — non-owning chain view ──────────────────────────────────────
+
+/// A non-owning view of a `BIO*` returned by chain walk operations.
+///
+/// Obtained from [`Bio::next`] or [`Bio::find_type`].  The underlying pointer
+/// is **not** freed when this value is dropped — ownership remains with the
+/// chain.
+///
+/// The lifetime `'a` is tied to the [`Bio`] that produced this value, ensuring
+/// the borrowed pointer cannot outlive the chain it belongs to.
+pub struct BorrowedBio<'a> {
+    /// Wrap in `ManuallyDrop` so the `Bio` destructor is never called.
+    inner: ManuallyDrop<Bio>,
+    _marker: PhantomData<&'a Bio>,
+}
+
+impl BorrowedBio<'_> {
+    /// Return the raw `BIO*` pointer.
+    ///
+    /// The pointer is valid for the lifetime of the `Bio` chain this was
+    /// borrowed from.
+    #[must_use]
+    pub fn as_ptr(&self) -> *mut sys::BIO {
+        self.inner.ptr
+    }
+}
+
+// SAFETY: no destructor — ManuallyDrop prevents BIO_free being called.
+// The lifetime `'a` statically prevents the borrowed BIO* from outliving its chain.
+unsafe impl Send for BorrowedBio<'_> {}
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -431,9 +516,9 @@ mod tests {
     }
 
     #[test]
-    fn bio_chain_push_and_pop() {
-        // Create two independent mem BIOs and push one after the other.
-        // After pop(), the tail is returned as an independent owner.
+    fn bio_chain_push_next_pop() {
+        // Create two independent mem BIOs, push one after the other, verify
+        // next() sees the second, then pop() detaches it.
         // SAFETY: BIO_new / BIO_s_mem create valid mem BIOs.
         let ptr1 = unsafe { sys::BIO_new(sys::BIO_s_mem()) };
         let ptr2 = unsafe { sys::BIO_new(sys::BIO_s_mem()) };
@@ -449,11 +534,17 @@ mod tests {
         // Push bio2 after bio1; bio1 takes ownership of the chain.
         let mut chain = bio1.push(bio2);
 
+        // next() should return a borrowed view of bio2.
+        {
+            let next = chain.next().expect("chain must have a next BIO");
+            assert_eq!(next.as_ptr(), raw2);
+        } // `next` (BorrowedBio) goes out of scope here, releasing the borrow.
+
         // pop() detaches chain from its successor; returns Some(bio2_owner).
         let detached = chain.pop().expect("pop must return the detached tail");
         assert_eq!(detached.as_ptr(), raw2);
 
-        // After pop, chain has no more successor (pop() on a lone BIO returns None).
-        assert!(chain.pop().is_none());
+        // After pop, chain has no successor.
+        assert!(chain.next().is_none());
     }
 }

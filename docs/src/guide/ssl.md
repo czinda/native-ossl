@@ -124,6 +124,10 @@ impl Ssl {
     /// Peer's certificate (owned; X509_up_ref'd).
     pub fn peer_certificate(&self) -> Option<X509>;
 
+    /// Peer's full certificate chain — leaf + intermediates (each X509_up_ref'd).
+    /// Returns None before the handshake completes or when no peer cert was presented.
+    pub fn peer_cert_chain(&self) -> Option<Vec<X509>>;
+
     /// Owned session (refcount bumped); suitable for storing beyond the connection.
     pub fn get1_session(&self) -> Option<SslSession>;
 
@@ -423,3 +427,10 @@ ssl_b.set_verify_hostname("b.example.com")?;
 - **`SSL_CTX_set_alpn_protos` inverted return** — this OpenSSL function returns
   `0` on success and non-zero on failure, opposite to most OpenSSL functions.
   The builder checks for this correctly.
+- **`peer_cert_chain` vs `peer_certificate`** — `peer_certificate` wraps
+  `SSL_get0_peer_certificate` and always returns the peer's leaf certificate.
+  `peer_cert_chain` wraps `SSL_get_peer_cert_chain` and returns the entire
+  chain (leaf + intermediates) as a `Vec<X509>` with each element
+  independently ref-counted.  Note: on the **server** side OpenSSL's
+  `SSL_get_peer_cert_chain` omits the client leaf from the returned stack —
+  use `peer_certificate` to obtain the leaf in all cases.

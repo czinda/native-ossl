@@ -1024,6 +1024,59 @@ impl Ssl {
         }
     }
 
+    /// Return the peer's full certificate chain (leaf + intermediates), or `None`.
+    ///
+    /// Each certificate in the returned `Vec` has its reference count independently
+    /// incremented via `X509_up_ref`, so the certificates outlive `self`.
+    ///
+    /// Returns `None` when:
+    /// - the handshake has not yet completed, or
+    /// - the peer did not present a certificate (e.g. a server without client-auth
+    ///   configured will see `None` for the client chain).
+    ///
+    /// An empty `Vec` is returned if the stack exists but contains no elements
+    /// (unusual in practice).
+    ///
+    /// Note: this calls `SSL_get_peer_cert_chain`, which on the **server** side
+    /// does not include the leaf certificate — only intermediates.  On the
+    /// **client** side the full chain including the server leaf is returned.
+    /// Use [`Self::peer_certificate`] to obtain the leaf cert in all cases.
+    // i < n where n came from OPENSSL_sk_num (i32), so the i as i32 cast is safe.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    #[must_use]
+    pub fn peer_cert_chain(&self) -> Option<Vec<X509>> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant maintained by SslCtx::new_ssl)
+        // - SSL_get_peer_cert_chain returns a borrowed stack valid for the lifetime
+        //   of self; we immediately up_ref each cert so they are independently owned
+        // - &self guarantees the SSL object is not mutated concurrently
+        let stack = unsafe { sys::SSL_get_peer_cert_chain(self.ptr) };
+        if stack.is_null() {
+            return None;
+        }
+        // SAFETY: stack_st_X509 and OPENSSL_STACK (stack_st) are layout-compatible;
+        // OpenSSL's typed stack macros cast between them internally.
+        let n = unsafe { sys::OPENSSL_sk_num(stack.cast::<sys::OPENSSL_STACK>()) };
+        let n = usize::try_from(n).unwrap_or(0);
+        let mut certs = Vec::with_capacity(n);
+        for i in 0..n {
+            // SAFETY: i is in bounds (0..n); OPENSSL_sk_value returns a void*
+            // which we cast to X509*. X509_up_ref is called before wrapping in X509
+            // to ensure each element has its own reference.
+            let raw =
+                unsafe { sys::OPENSSL_sk_value(stack.cast::<sys::OPENSSL_STACK>(), i as i32) };
+            if raw.is_null() {
+                continue;
+            }
+            let cert_ptr = raw.cast::<sys::X509>();
+            // SAFETY: cert_ptr is a valid X509* obtained from the stack; X509_up_ref
+            // increments its reference count so the X509 wrapper owns an independent ref.
+            unsafe { sys::X509_up_ref(cert_ptr) };
+            certs.push(unsafe { X509::from_ptr(cert_ptr) });
+        }
+        Some(certs)
+    }
+
     /// Return the peer's certificate, or `None` if unavailable.
     ///
     /// The returned certificate has its reference count incremented, so it
@@ -1426,6 +1479,58 @@ mod tests {
     fn verify_mode_bits() {
         let both = SslVerifyMode::PEER.or(SslVerifyMode::FAIL_IF_NO_PEER_CERT);
         assert_eq!(both.0, 0x03);
+    }
+
+    // ── peer_cert_chain ───────────────────────────────────────────────────────
+
+    #[test]
+    fn peer_cert_chain_none_before_handshake() {
+        // A fresh SSL object with no completed handshake must return None.
+        let ctx = SslCtx::new_client().unwrap();
+        let ssl = ctx.new_ssl().unwrap();
+        assert!(
+            ssl.peer_cert_chain().is_none(),
+            "expected no peer cert chain before handshake"
+        );
+    }
+
+    #[test]
+    fn peer_cert_chain_after_handshake() {
+        let (priv_key, pub_key) = make_ed25519_key();
+        let cert = make_self_signed_cert(&priv_key, &pub_key);
+
+        // Re-encode the server cert to DER for comparison.
+        let cert_der = cert.to_der().unwrap();
+
+        let server_ctx = SslCtx::new_server().unwrap();
+        server_ctx.use_certificate(&cert).unwrap();
+        server_ctx.use_private_key(&priv_key).unwrap();
+        server_ctx.disable_session_cache();
+
+        // Client: do not verify (self-signed test cert).
+        let client_ctx = SslCtx::new_client().unwrap();
+        client_ctx.set_verify(SslVerifyMode::NONE);
+        client_ctx.disable_session_cache();
+
+        let (client, _server) =
+            do_handshake_pair(client_ctx.new_ssl().unwrap(), server_ctx.new_ssl().unwrap())
+                .expect("handshake failed");
+
+        // SSL_get_peer_cert_chain on the client side returns the server's chain.
+        // For a self-signed cert there is exactly one entry: the leaf.
+        let chain = client
+            .peer_cert_chain()
+            .expect("expected Some peer cert chain after handshake");
+        assert!(
+            !chain.is_empty(),
+            "peer cert chain must contain at least one certificate"
+        );
+        // The first entry in the chain is the server's leaf certificate.
+        let leaf_der = chain[0].to_der().unwrap();
+        assert_eq!(
+            leaf_der, cert_der,
+            "first cert in chain must match server leaf cert"
+        );
     }
 
     // ── session() borrowed accessor ───────────────────────────────────────────

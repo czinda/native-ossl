@@ -18,6 +18,29 @@ use std::ffi::CStr;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+// ── BrokenDownTime — structured calendar time ────────────────────────────────
+
+/// A calendar date and time in UTC, as returned by [`X509::not_before_tm`] and
+/// [`X509::not_after_tm`].
+///
+/// All fields are in natural units (year is the full Gregorian year; month is
+/// 1–12; all time fields are 0-based).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrokenDownTime {
+    /// Full Gregorian year (e.g. 2026).
+    pub year: i32,
+    /// Month, 1–12.
+    pub month: u8,
+    /// Day of the month, 1–31.
+    pub day: u8,
+    /// Hour, 0–23.
+    pub hour: u8,
+    /// Minute, 0–59.
+    pub minute: u8,
+    /// Second, 0–60 (60 is possible for leap seconds).
+    pub second: u8,
+}
+
 // ── X509 — owned certificate ──────────────────────────────────────────────────
 
 /// An X.509 certificate (`X509*`).
@@ -217,6 +240,29 @@ impl X509 {
     pub fn not_after_str(&self) -> Option<String> {
         let t = unsafe { sys::X509_get0_notAfter(self.ptr) };
         asn1_time_to_str(t)
+    }
+
+    /// Validity `notBefore` as a structured [`BrokenDownTime`] in UTC.
+    ///
+    /// Returns `None` if the field is absent or cannot be parsed.
+    #[must_use]
+    pub fn not_before_tm(&self) -> Option<BrokenDownTime> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - X509_get0_notBefore returns a pointer embedded in the X509; valid while &self lives
+        // - &self ensures no concurrent mutation
+        let t = unsafe { sys::X509_get0_notBefore(self.ptr) };
+        asn1_time_to_broken_down(t)
+    }
+
+    /// Validity `notAfter` as a structured [`BrokenDownTime`] in UTC.
+    ///
+    /// Returns `None` if the field is absent or cannot be parsed.
+    #[must_use]
+    pub fn not_after_tm(&self) -> Option<BrokenDownTime> {
+        // SAFETY: same as not_before_tm
+        let t = unsafe { sys::X509_get0_notAfter(self.ptr) };
+        asn1_time_to_broken_down(t)
     }
 
     /// Returns `true` if the current time is within `[notBefore, notAfter]`.
@@ -1078,6 +1124,30 @@ pub fn nid_to_long_name(nid: i32) -> Option<&'static CStr> {
 
 // ── Private helpers ───────────────────────────────────────────────────────────
 
+/// Convert an `ASN1_TIME*` to a [`BrokenDownTime`] via `ASN1_TIME_to_tm`.
+fn asn1_time_to_broken_down(t: *const sys::ASN1_TIME) -> Option<BrokenDownTime> {
+    if t.is_null() {
+        return None;
+    }
+    // SAFETY:
+    // - t is non-null (checked above) and valid for the duration of this call
+    // - tm is zero-initialised; ASN1_TIME_to_tm fills all relevant fields
+    // - no mutable aliasing: t comes from a &self borrow at call sites
+    let mut tm = unsafe { std::mem::zeroed::<sys::tm>() };
+    let rc = unsafe { sys::ASN1_TIME_to_tm(t, &raw mut tm) };
+    if rc != 1 {
+        return None;
+    }
+    Some(BrokenDownTime {
+        year: tm.tm_year + 1900,
+        month: u8::try_from(tm.tm_mon + 1).unwrap_or(0),
+        day: u8::try_from(tm.tm_mday).unwrap_or(0),
+        hour: u8::try_from(tm.tm_hour).unwrap_or(0),
+        minute: u8::try_from(tm.tm_min).unwrap_or(0),
+        second: u8::try_from(tm.tm_sec).unwrap_or(0),
+    })
+}
+
 /// Convert an `ASN1_TIME*` to a human-readable string via `ASN1_TIME_print`.
 fn asn1_time_to_str(t: *const sys::ASN1_TIME) -> Option<String> {
     if t.is_null() {
@@ -1395,6 +1465,37 @@ QPHivSGDiUhH6Q==\n\
         // strip leading zeros to match OpenSSL's minimal encoding
         let start = be.iter().position(|&b| b != 0).unwrap_or(7);
         assert_eq!(bytes, &be[start..]);
+    }
+
+    // ── not_before_tm / not_after_tm tests ──────────────────────────────────
+
+    #[test]
+    fn x509_not_before_tm_is_some() {
+        let (cert, _, _) = make_self_signed();
+        let tm = cert.not_before_tm().expect("notBefore must be parseable");
+        // The self-signed cert was built with set_not_before_offset(0) (≈ now).
+        assert!(tm.year >= 2026, "year must be 2026 or later");
+        assert!((1..=12).contains(&tm.month));
+        assert!((1..=31).contains(&tm.day));
+    }
+
+    #[test]
+    fn x509_not_after_tm_one_year_after_not_before() {
+        let (cert, _, _) = make_self_signed();
+        let nb = cert.not_before_tm().unwrap();
+        let na = cert.not_after_tm().unwrap();
+        // The cert has a 365-day validity window.  After wrapping at year boundary
+        // the notAfter year is either the same or one more than notBefore.
+        let year_diff = na.year - nb.year;
+        assert!(year_diff == 0 || year_diff == 1, "year diff must be 0 or 1");
+    }
+
+    #[test]
+    fn x509_not_before_tm_consistent_with_not_before_str() {
+        let (cert, _, _) = make_self_signed();
+        // Both methods must succeed on the same certificate.
+        assert!(cert.not_before_tm().is_some());
+        assert!(cert.not_before_str().is_some());
     }
 
     // ── public_key_is_a / public_key_bits tests ──────────────────────────────

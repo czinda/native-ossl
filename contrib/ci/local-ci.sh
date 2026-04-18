@@ -288,7 +288,7 @@ job_doc() {
     fi
 
     echo "Building rustdoc…"
-    cargo doc --workspace --no-deps
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps || return 1
 
     if [[ "$has_mdbook" -eq 0 ]]; then
         warn "mdbook not found — skipping book build (install with: cargo install mdbook)"

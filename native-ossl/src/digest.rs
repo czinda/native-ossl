@@ -283,6 +283,38 @@ impl DigestCtx {
         DigestCtx { ptr }
     }
 
+    /// Return the algorithm associated with this context, if any.
+    ///
+    /// Returns `None` when the context was created with [`DigestCtx::new_empty`]
+    /// and has not yet been initialised via [`DigestCtx::reinit`].
+    ///
+    /// The returned [`DigestAlg`] holds an independent reference (refcount bumped
+    /// via `EVP_MD_up_ref`) and may safely outlive `self`.
+    #[must_use]
+    pub fn alg(&self) -> Option<DigestAlg> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant: Err is returned on null,
+        //   null is never stored in DigestCtx)
+        // - EVP_MD_CTX_get0_md borrows the algorithm pointer; it is valid for at
+        //   least the lifetime of this context; we immediately bump the refcount
+        //   before returning so the caller's DigestAlg owns an independent reference
+        // - &self ensures no concurrent mutation of the context while we read it
+        let md_ptr = unsafe { sys::EVP_MD_CTX_get0_md(self.ptr) };
+        if md_ptr.is_null() {
+            return None;
+        }
+        // Bump refcount so the returned DigestAlg is independently owned.
+        // SAFETY: md_ptr is non-null (checked above); the cast to *mut is safe
+        // because EVP_MD_up_ref only atomically increments a counter — it does
+        // not mutate algorithm data — and OpenSSL's API requires a mutable pointer
+        // for refcount operations even on logically immutable objects.
+        unsafe { sys::EVP_MD_up_ref(md_ptr.cast_mut()) };
+        Some(DigestAlg {
+            ptr: md_ptr.cast_mut(),
+            lib_ctx: None,
+        })
+    }
+
     /// Return the raw `EVP_MD_CTX*` pointer.  Valid for the lifetime of `self`.
     ///
     /// Used by `Signer`/`Verifier` which call `EVP_DigestSign*`
@@ -465,6 +497,56 @@ mod tests {
         ctx_b.finish(&mut out_b).unwrap();
 
         assert_eq!(out_a, out_b, "restored context produced different digest");
+    }
+
+    // ── DigestCtx::alg() tests ────────────────────────────────────────────────
+
+    /// Initialised context returns the algorithm it was created with.
+    #[test]
+    fn digest_ctx_alg_returns_some_after_init() {
+        let alg = DigestAlg::fetch(c"SHA2-256", None).unwrap();
+        let ctx = alg.new_context().unwrap();
+        let retrieved = ctx
+            .alg()
+            .expect("alg() must return Some on an initialised context");
+        // Properties must match the original algorithm.
+        assert_eq!(retrieved.output_len(), alg.output_len());
+        assert_eq!(retrieved.block_size(), alg.block_size());
+        assert_eq!(retrieved.nid(), alg.nid());
+    }
+
+    /// Empty (uninitialised) context returns None.
+    #[test]
+    fn digest_ctx_alg_returns_none_before_init() {
+        let ctx = DigestCtx::new_empty().unwrap();
+        assert!(
+            ctx.alg().is_none(),
+            "alg() must return None on an empty context"
+        );
+    }
+
+    /// The returned `DigestAlg` is independently owned and lives past the context.
+    #[test]
+    fn digest_ctx_alg_outlives_context() {
+        let alg_ref = DigestAlg::fetch(c"SHA2-512", None).unwrap();
+        let retrieved = {
+            let ctx = alg_ref.new_context().unwrap();
+            ctx.alg().unwrap()
+        }; // ctx dropped here; retrieved must still be valid
+        assert_eq!(retrieved.output_len(), 64);
+    }
+
+    /// `alg()` on a forked context returns the same algorithm.
+    #[test]
+    fn digest_ctx_alg_after_fork() {
+        let alg = DigestAlg::fetch(c"SHA2-256", None).unwrap();
+        let mut ctx = alg.new_context().unwrap();
+        ctx.update(b"data").unwrap();
+        let forked = ctx.fork().unwrap();
+        let retrieved = forked
+            .alg()
+            .expect("alg() must return Some on a forked context");
+        assert_eq!(retrieved.output_len(), alg.output_len());
     }
 
     /// Changing the suffix after restore produces a different digest.

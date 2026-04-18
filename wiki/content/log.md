@@ -4,6 +4,11 @@ Append-only record of ingests, queries, and updates.
 
 <!-- wiki-ingest appends entries here -->
 
+## [2026-04-18] wrap | Params-related gaps: cipher, kdf, pkey (PRs #17–#19, open)
+
+- Pages updated: [[topics/priority-gaps]]
+- Key finding: All three OSSL_PARAM getter/setter gaps closed. PR #17: `CipherCtx::get_params`, `aead_tag_len`, `key_len`, `iv_len` (no new FFI bindings needed). PR #18: `KdfCtx::set_params`, `get_params`, `size` (added `EVP_KDF_CTX_get_params` and `EVP_KDF_CTX_get_kdf_size` to allowlist). PR #19: `PkeyCtx::get_params`, `set_params`, `security_bits` — investigation found that on OpenSSL 3.5, keygen contexts expose very few gettable params; `get_params` is most useful on sign/verify operation contexts (RSA exposes `pad-mode`, `digest`, etc.). Common getter pattern across all three: `ParamBuilder::new()?.push_xxx(key, 0)?.build()? → call get_params(params.as_mut_ptr()) → params.get_xxx(key)?`.
+
 ## [2026-04-18] wrap | SSL_get_peer_cert_chain → Ssl::peer_cert_chain (PR #15, open)
 
 - Pages updated: [[topics/priority-gaps]]

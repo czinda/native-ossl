@@ -13,32 +13,29 @@ is already done.
 |----------|-------|
 | `EVP_MD_CTX_get0_md` | Returns the `EVP_MD` associated with a live context — useful for introspection (e.g., getting the algorithm from a context returned by another API) |
 
-## EVP Cipher — 1 gap
+## EVP Cipher — 0 gaps
 
-| Function | Notes |
-|----------|-------|
-| `EVP_CIPHER_CTX_get_params` | Retrieve params from a cipher context; needed to expose AEAD tag-length queries without going through `EVP_CIPHER_CTX_ctrl` |
+> **Resolved in PR #17.** `EVP_CIPHER_CTX_get_params` → `CipherCtx::get_params()`, `aead_tag_len()`, `key_len()`, `iv_len()`.
 
 ## EVP MAC — 0 gaps
 
 > **All EVP MAC gaps resolved in PR #9.**
 > `EVP_MAC_CTX_get0_mac` → `MacCtx::alg()`, `EVP_MAC_CTX_get_block_size` → `MacCtx::block_size()`.
 
-## EVP KDF — 1 gap
+## EVP KDF — 0 gaps
 
-| Function | Notes |
-|----------|-------|
-| `EVP_KDF_CTX_set_params` | Set parameters on an existing KDF context; currently `native-ossl` rebuilds contexts instead of re-parameterising them |
+> **Resolved in PR #18.** `EVP_KDF_CTX_set_params` → `KdfCtx::set_params()`, `EVP_KDF_CTX_get_params` → `KdfCtx::get_params()`, `EVP_KDF_CTX_get_kdf_size` → `KdfCtx::size()`.
 
 ## EVP RAND — 0 gaps
 
 > **Resolved in PR #10.** `EVP_RAND_get_params` → `RandAlg::params_strength() -> Result<u32, ErrorStack>`.
 
-## EVP PKEY — 4 gaps
+## EVP PKEY — 2 gaps
+
+> **Resolved in PR #19.** `EVP_PKEY_CTX_get_params` → `PkeyCtx::get_params()`, `EVP_PKEY_CTX_set_params` → `PkeyCtx::set_params()`, plus `PkeyCtx::security_bits()` convenience getter. Note: on OpenSSL 3.5, keygen contexts expose very few gettable params; `get_params` is most useful on sign/verify contexts.
 
 | Function | Notes |
 |----------|-------|
-| `EVP_PKEY_CTX_get_params` | Read parameters from a pkey context — needed for algorithms that negotiate parameters during keygen |
 | `EVP_PKEY_paramgen_init` | Initialise a context for parameter generation (e.g., DH/DSA domain parameters) |
 | `EVP_PKEY_paramgen` | Generate key parameters — prerequisite for DH/DSA key generation |
 
@@ -136,10 +133,7 @@ counts due to overlapping grouping. They represent a single work item.
 - `SslCtxBuilder<Server>` / `SslCtxBuilder<Client>` — typestate fluent builder
 
 **Remaining bound-but-unwrapped gaps:**
-- `EVP_CIPHER_CTX_get_params` — AEAD tag-length queries
-- `EVP_KDF_CTX_set_params` — re-parameterisation pattern
-- `EVP_PKEY_CTX_get_params` — read keygen-negotiated params
-- `EVP_PKEY_paramgen_init` + `EVP_PKEY_paramgen` — DH/DSA parameter generation
+- `EVP_PKEY_paramgen_init` + `EVP_PKEY_paramgen` — DH/DSA parameter generation (new `ParamgenCtx` type needed)
 - `X509_get_serialNumber` (mutable), `X509_get0_pubkey` (borrow) — stale from original report, may already be done (verify)
 - `X509_CRL_new`, `X509_CRL_new_ex`, `d2i_X509_CRL_bio`, `i2d_X509_CRL_bio` — CRL I/O
 - `PKCS12_new` — PKCS#12 builder

@@ -83,6 +83,19 @@ impl<'a> Params<'a> {
     // Zero-copy borrows — valid for the lifetime of &self
     pub fn get_octet_string(&self, key: &CStr) -> Result<&[u8], ErrorStack>;
     pub fn get_utf8_string(&self, key: &CStr)  -> Result<&CStr, ErrorStack>;
+
+    // In-place setters — require &mut self; the element must already exist with
+    // compatible type (built with the corresponding push_* method).
+    pub fn set_int(&mut self, key: &CStr, val: i32)    -> Result<(), ErrorStack>;
+    pub fn set_uint(&mut self, key: &CStr, val: u32)   -> Result<(), ErrorStack>;
+    pub fn set_size(&mut self, key: &CStr, val: usize) -> Result<(), ErrorStack>;
+
+    // Read a C `long` (64-bit on LP64 Linux, 32-bit on Windows); widened to i64.
+    pub fn get_long(&self, key: &CStr) -> Result<i64, ErrorStack>;
+
+    // True if this element was written by a get_params call (OSSL_PARAM_modified).
+    // Returns false if the key is absent.
+    pub fn was_modified(&self, key: &CStr) -> bool;
 }
 ```
 
@@ -109,13 +122,57 @@ The lifetime `'a` covers any borrowed slice stored via `push_octet_ptr`.
 
 | Getter | Allocates? | Notes |
 |--------|-----------|-------|
-| `get_int` / `get_uint` / `get_size_t` / `get_i64` / `get_u64` | No | Scalar read |
+| `get_int` / `get_uint` / `get_size_t` / `get_i64` / `get_u64` / `get_long` | No | Scalar read |
 | `get_bn` | **Yes** — `Vec<u8>` | Must convert the internal `BIGNUM` to bytes |
 | `get_octet_string` | No | Returns `&[u8]` borrowing from the `Params` array |
 | `get_utf8_string`  | No | Returns `&CStr` borrowing from the `Params` array |
 
 `get_octet_string` and `get_utf8_string` return references whose lifetime is tied
 to `&self`. They cannot outlive the `Params` value they were read from.
+
+## In-place Setters and `was_modified`
+
+After filling a pre-prepared query array with `EVP_PKEY_get_params` (or any other
+`get_params` variant), you can update individual fields in place without rebuilding
+the entire array:
+
+```rust
+// Overwrite an int field that was previously pushed with push_int.
+params.set_int(c"key_bits", 4096)?;
+params.set_uint(c"flags", 3u32)?;
+params.set_size(c"chunk", 4096usize)?;
+```
+
+`set_int`, `set_uint`, and `set_size` require `&mut self` and look up the element
+by key at runtime.  They fail with `Err` if the key is absent or the stored type
+is incompatible with the requested setter.
+
+`get_long` reads a C `long` value — 64 bits on LP64 Linux/macOS, 32 bits on
+Windows — and widens it to `i64`:
+
+```rust
+let n: i64 = params.get_long(c"iterations")?;
+```
+
+`was_modified` lets you check whether a particular element was populated by the
+last `get_params` call.  OpenSSL marks each element as "modified" when it writes
+a value into it, so a `false` return means the provider left that field untouched:
+
+```rust
+let mut query = ParamBuilder::new()?
+    .push_octet_slice(c"e", &[])?
+    .build()?;
+
+// Before get_params — not yet populated.
+assert!(!query.was_modified(c"e"));
+
+key.get_params(&mut query)?;
+
+// OpenSSL filled the element.
+assert!(query.was_modified(c"e"));
+```
+
+Returns `false` if the key does not exist in the array at all.
 
 ## `from_owned_ptr` and `as_mut_ptr`
 

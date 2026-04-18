@@ -529,6 +529,89 @@ impl Params<'_> {
         // SAFETY: p points into the OSSL_PARAM array owned by self; valid for &self lifetime.
         Ok(unsafe { CStr::from_ptr(p) })
     }
+
+    /// Locate `key` and overwrite its value in place with a new `i32`.
+    ///
+    /// The `Params` array must have been built with `ParamBuilder::push_int` for
+    /// this key so that the element already has storage of the right type and size.
+    /// This is useful after a `get_params` call to propagate changes back, or to
+    /// update a query template before re-issuing it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the key is not found or the type is incompatible.
+    pub fn set_int(&mut self, key: &CStr, val: i32) -> Result<(), ErrorStack> {
+        let elem = unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) };
+        if elem.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        crate::ossl_call!(sys::OSSL_PARAM_set_int(elem, val))
+    }
+
+    /// Locate `key` and overwrite its value in place with a new `u32`.
+    ///
+    /// See [`set_int`](Self::set_int) for usage notes.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the key is not found or the type is incompatible.
+    pub fn set_uint(&mut self, key: &CStr, val: u32) -> Result<(), ErrorStack> {
+        let elem = unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) };
+        if elem.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        crate::ossl_call!(sys::OSSL_PARAM_set_uint(elem, val))
+    }
+
+    /// Locate `key` and overwrite its value in place with a new `usize`.
+    ///
+    /// See [`set_int`](Self::set_int) for usage notes.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the key is not found or the type is incompatible.
+    pub fn set_size(&mut self, key: &CStr, val: usize) -> Result<(), ErrorStack> {
+        let elem = unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) };
+        if elem.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        crate::ossl_call!(sys::OSSL_PARAM_set_size_t(elem, val))
+    }
+
+    /// Locate `key` and read its value as an `i64`.
+    ///
+    /// Wraps `OSSL_PARAM_get_long`.  On LP64 platforms (Linux x86-64) C `long`
+    /// is 64 bits; on LLP64 platforms (Windows) it is 32 bits.  The result is
+    /// always widened to `i64`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the key is not found or the value cannot be converted.
+    pub fn get_long(&self, key: &CStr) -> Result<i64, ErrorStack> {
+        let elem = unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) };
+        if elem.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let mut val: std::os::raw::c_long = 0;
+        crate::ossl_call!(sys::OSSL_PARAM_get_long(elem, std::ptr::addr_of_mut!(val)))?;
+        Ok(val as i64)
+    }
+
+    /// Return `true` if the parameter named `key` has been populated by a
+    /// `get_params` call (i.e. `OSSL_PARAM_modified` returns 1).
+    ///
+    /// Returns `false` if the key does not exist in the array or has not been
+    /// written by OpenSSL yet.  This is typically used after passing a query
+    /// array to `EVP_PKEY_get_params` or similar to confirm that a particular
+    /// field was actually filled.
+    #[must_use]
+    pub fn was_modified(&self, key: &CStr) -> bool {
+        let elem = unsafe { sys::OSSL_PARAM_locate(self.ptr, key.as_ptr()) };
+        if elem.is_null() {
+            return false;
+        }
+        unsafe { sys::OSSL_PARAM_modified(elem) == 1 }
+    }
 }
 
 // ── Null sentinel ─────────────────────────────────────────────────────────────
@@ -597,6 +680,65 @@ mod tests {
     // where it is used in a complete derive() operation.  Isolated unit tests
     // for it are unreliable because OSSL_PARAM_BLD_to_param may exhaust the
     // OpenSSL secure heap in test environments.
+
+    #[test]
+    fn params_set_int_roundtrip() {
+        // Build a Params array with an initial int value.
+        let mut params = ParamBuilder::new()
+            .unwrap()
+            .push_int(c"myint", 10)
+            .unwrap()
+            .build()
+            .unwrap();
+
+        // Verify the initial value via the get_int getter.
+        assert_eq!(params.get_int(c"myint").unwrap(), 10);
+
+        // Overwrite the value in place via set_int.
+        params.set_int(c"myint", 99).expect("set_int failed");
+
+        // Confirm the new value is visible.
+        assert_eq!(params.get_int(c"myint").unwrap(), 99);
+    }
+
+    #[test]
+    fn params_was_modified() {
+        use crate::pkey::{KeygenCtx, Pkey, Private};
+
+        // Generate a small RSA key so we have a real Pkey to query against.
+        let key: Pkey<Private> = {
+            let mut ctx = KeygenCtx::new(c"RSA").expect("KeygenCtx::new");
+            let bits = ParamBuilder::new()
+                .unwrap()
+                .push_uint(c"bits", 512)
+                .unwrap()
+                .build()
+                .unwrap();
+            ctx.set_params(&bits).expect("set_params bits");
+            ctx.generate().expect("generate")
+        };
+
+        // Build a query array for the public exponent ("e").
+        // Before get_params, the element is unpopulated: was_modified returns false.
+        let mut query = ParamBuilder::new()
+            .unwrap()
+            .push_octet_slice(c"e", &[])
+            .unwrap()
+            .build()
+            .unwrap();
+
+        assert!(!query.was_modified(c"e"), "not yet modified");
+
+        // After get_params, OpenSSL fills the element: was_modified returns true.
+        key.get_params(&mut query).expect("get_params");
+        assert!(
+            query.was_modified(c"e"),
+            "should be modified after get_params"
+        );
+
+        // A key that does not exist returns false regardless.
+        assert!(!query.was_modified(c"no_such_key"));
+    }
 
     #[test]
     fn utf8_string_round_trip() {

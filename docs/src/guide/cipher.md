@@ -68,6 +68,19 @@ impl<Dir: Direction> CipherCtx<Dir> {
 
     /// Set dynamic parameters after construction.
     pub fn set_params(&mut self, params: &Params<'_>) -> Result<(), ErrorStack>;
+
+    /// Query arbitrary parameters from the context via a pre-built getter array.
+    /// Build a `Params` array with placeholder values, call this, then read results.
+    pub fn get_params(&self, params: &mut Params<'_>) -> Result<(), ErrorStack>;
+
+    /// Return the AEAD authentication tag length (e.g. 16 for AES-GCM).
+    pub fn aead_tag_len(&self) -> Result<usize, ErrorStack>;
+
+    /// Return the key length in bytes for this cipher context.
+    pub fn key_len(&self) -> Result<usize, ErrorStack>;
+
+    /// Return the IV length in bytes for this cipher context.
+    pub fn iv_len(&self) -> Result<usize, ErrorStack>;
 }
 ```
 
@@ -205,3 +218,10 @@ ciphertext.truncate(n + m);
   `tag()` on the encrypt side.
 - **Tag order** — for `AeadDecryptCtx`, call `set_tag` *before* `finalize`, not after.
   `finalize` performs the authentication check.
+- **`push_size(key, 0)` getter pattern** — `EVP_CIPHER_CTX_get_params` fills a
+  caller-provided `OSSL_PARAM` array rather than returning a value directly.  To use it,
+  build a `Params` array with a placeholder value (`0`) for each key you want to query
+  (`push_size(c"taglen", 0)`), call `get_params` (or a typed helper such as
+  `aead_tag_len`), then read the result with `get_size_t`.  OpenSSL overwrites the
+  placeholder in-place.  This is the standard `OSSL_PARAM` getter protocol for all
+  context-level `get_params` calls in OpenSSL 3.x.

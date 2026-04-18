@@ -190,6 +190,109 @@ impl<Dir: sealed::Direction> CipherCtx<Dir> {
         crate::ossl_call!(sys::EVP_CIPHER_CTX_set_params(self.ptr, params.as_ptr()))
     }
 
+    /// Query arbitrary parameters from the context via a pre-built getter array.
+    ///
+    /// Build a `Params` array with placeholder values using [`ParamBuilder`], then
+    /// call this method to have OpenSSL fill in the real values.  Use the typed
+    /// getters on [`Params`] (e.g. `get_size_t`) to read the results.
+    ///
+    /// This is the low-level interface.  For common queries prefer the typed
+    /// helpers [`aead_tag_len`](Self::aead_tag_len), [`key_len`](Self::key_len),
+    /// and [`iv_len`](Self::iv_len).
+    ///
+    /// [`ParamBuilder`]: crate::params::ParamBuilder
+    /// [`Params`]: crate::params::Params
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `EVP_CIPHER_CTX_get_params` fails.
+    pub fn get_params(&self, params: &mut crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - params.as_mut_ptr() is valid for the duration of this call
+        // - &self ensures no concurrent mutable access to self.ptr
+        crate::ossl_call!(sys::EVP_CIPHER_CTX_get_params(
+            self.ptr,
+            params.as_mut_ptr()
+        ))
+    }
+
+    /// Return the authentication tag length for this AEAD cipher context.
+    ///
+    /// Available after `EVP_EncryptInit_ex2` / `EVP_DecryptInit_ex2` with an AEAD
+    /// algorithm (AES-GCM, AES-CCM, ChaCha20-Poly1305, etc.).
+    ///
+    /// The getter pattern used here builds a `Params` array with a placeholder
+    /// value (`0`) for `OSSL_CIPHER_PARAM_AEAD_TAG_LEN` (`"taglen"`); OpenSSL
+    /// overwrites it with the actual tag length during `EVP_CIPHER_CTX_get_params`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the context is not initialised with an AEAD algorithm,
+    /// or if `EVP_CIPHER_CTX_get_params` fails.
+    pub fn aead_tag_len(&self) -> Result<usize, ErrorStack> {
+        let mut params = crate::params::ParamBuilder::new()?
+            .push_size(c"taglen", 0)?
+            .build()?;
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - params.as_mut_ptr() is valid for the duration of this call
+        // - &self ensures no concurrent mutable access to self.ptr
+        crate::ossl_call!(sys::EVP_CIPHER_CTX_get_params(
+            self.ptr,
+            params.as_mut_ptr()
+        ))?;
+        params
+            .get_size_t(c"taglen")
+            .map_err(|_| crate::error::ErrorStack::drain())
+    }
+
+    /// Return the key length in bytes for this cipher context.
+    ///
+    /// Reads `OSSL_CIPHER_PARAM_KEYLEN` (`"keylen"`) from the context.
+    /// Useful when the key length is variable (e.g. for some stream ciphers)
+    /// or to confirm the value that was set during initialisation.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `EVP_CIPHER_CTX_get_params` fails.
+    pub fn key_len(&self) -> Result<usize, ErrorStack> {
+        let mut params = crate::params::ParamBuilder::new()?
+            .push_size(c"keylen", 0)?
+            .build()?;
+        // SAFETY: same as aead_tag_len.
+        crate::ossl_call!(sys::EVP_CIPHER_CTX_get_params(
+            self.ptr,
+            params.as_mut_ptr()
+        ))?;
+        params
+            .get_size_t(c"keylen")
+            .map_err(|_| crate::error::ErrorStack::drain())
+    }
+
+    /// Return the IV length in bytes for this cipher context.
+    ///
+    /// Reads `OSSL_CIPHER_PARAM_IVLEN` (`"ivlen"`) from the context.
+    /// Useful for allocating IV buffers when the algorithm is determined
+    /// at runtime.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `EVP_CIPHER_CTX_get_params` fails.
+    pub fn iv_len(&self) -> Result<usize, ErrorStack> {
+        let mut params = crate::params::ParamBuilder::new()?
+            .push_size(c"ivlen", 0)?
+            .build()?;
+        // SAFETY: same as aead_tag_len.
+        crate::ossl_call!(sys::EVP_CIPHER_CTX_get_params(
+            self.ptr,
+            params.as_mut_ptr()
+        ))?;
+        params
+            .get_size_t(c"ivlen")
+            .map_err(|_| crate::error::ErrorStack::drain())
+    }
+
     /// Return the raw `EVP_CIPHER_CTX*` pointer.  Returns a mutable pointer
     /// because most OpenSSL EVP functions require `EVP_CIPHER_CTX*` even for
     /// logically read-only operations.
@@ -636,5 +739,56 @@ mod tests {
         dec2.update(&ciphertext, &mut dummy).unwrap();
         dec2.set_tag(&bad_tag).unwrap();
         assert!(dec2.finalize(&mut dummy).is_err());
+    }
+
+    /// AES-256-GCM: `aead_tag_len()` returns 16 (default GCM tag length).
+    #[test]
+    fn cipher_ctx_aead_tag_len_aes_gcm() {
+        let alg = CipherAlg::fetch(c"AES-256-GCM", None).unwrap();
+        let key = [0x11u8; 32];
+        let iv = [0x22u8; 12];
+        let ctx = alg.encrypt(&key, &iv, None).unwrap();
+        assert_eq!(ctx.aead_tag_len().unwrap(), 16);
+    }
+
+    /// AES-256-GCM: `key_len()` on a `CipherCtx` returns 32.
+    #[test]
+    fn cipher_ctx_key_len_aes256() {
+        let alg = CipherAlg::fetch(c"AES-256-GCM", None).unwrap();
+        let key = [0x11u8; 32];
+        let iv = [0x22u8; 12];
+        let ctx = alg.encrypt(&key, &iv, None).unwrap();
+        assert_eq!(ctx.key_len().unwrap(), 32);
+    }
+
+    /// AES-256-GCM: `iv_len()` on a `CipherCtx` returns 12.
+    #[test]
+    fn cipher_ctx_iv_len_aes256_gcm() {
+        let alg = CipherAlg::fetch(c"AES-256-GCM", None).unwrap();
+        let key = [0x11u8; 32];
+        let iv = [0x22u8; 12];
+        let ctx = alg.encrypt(&key, &iv, None).unwrap();
+        assert_eq!(ctx.iv_len().unwrap(), 12);
+    }
+
+    /// `get_params` with a manually-built getter array works correctly.
+    #[test]
+    fn cipher_ctx_get_params_generic() {
+        let alg = CipherAlg::fetch(c"AES-256-GCM", None).unwrap();
+        let key = [0x11u8; 32];
+        let iv = [0x22u8; 12];
+        let ctx = alg.encrypt(&key, &iv, None).unwrap();
+
+        let mut params = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_size(c"keylen", 0)
+            .unwrap()
+            .push_size(c"ivlen", 0)
+            .unwrap()
+            .build()
+            .unwrap();
+        ctx.get_params(&mut params).unwrap();
+        assert_eq!(params.get_size_t(c"keylen").unwrap(), 32);
+        assert_eq!(params.get_size_t(c"ivlen").unwrap(), 12);
     }
 }

@@ -86,6 +86,12 @@ impl Pkey<Private> {
     /// Use when the key will be used with EVP operations in an isolated (e.g. FIPS) context.
     pub fn from_der_in(ctx: &Arc<LibCtx>, der: &[u8]) -> Result<Self, ErrorStack>;
 
+    /// Encode this private key to legacy raw-key DER (not PKCS#8).
+    /// Wraps i2d_PrivateKey. Output is the algorithm-native structure
+    /// (e.g. RSAPrivateKey for RSA, ECPrivateKey for EC).
+    /// For new code prefer to_pkcs8_der() which is algorithm-agnostic.
+    pub fn to_der_legacy(&self) -> Result<Vec<u8>, ErrorStack>;
+
     /// Serialize to PEM (PKCS#8 `BEGIN PRIVATE KEY` format).
     pub fn to_pem(&self) -> Result<Vec<u8>, ErrorStack>;
 
@@ -860,6 +866,21 @@ assert_eq!(shared, result.shared_secret);
   and operational errors, matching the `EVP_PKEY_verify` API convention.
 - **`from_der` uses `MemBioBuf`** — reads directly from the caller's slice without
   copying. The whole slice is consumed; there is no cursor-advancement API.
+- **`from_der_in` uses a raw pointer pair, not a BIO** — `d2i_AutoPrivateKey_ex` /
+  `d2i_PUBKEY_ex` take `(const unsigned char**, long)` directly.  Passing the slice
+  pointer lets OpenSSL bind the key's internal algorithm fetch to the supplied
+  `LibCtx`, which is necessary for FIPS-isolated operations.  The format for
+  `Pkey<Private>::from_der_in` is auto-detected (PKCS#8 or traditional); use it
+  when you have DER bytes of unknown provenance and need FIPS isolation.  Use the
+  non-`_in` variants when the global provider context is sufficient.
+- **`to_der_legacy` vs. `to_pkcs8_der`** — `to_pkcs8_der` (wraps
+  `i2d_PKCS8PrivateKeyInfo`) produces a PKCS#8 `PrivateKeyInfo` / RFC 5958
+  structure that is algorithm-agnostic and the recommended format for all new
+  code.  `to_der_legacy` (wraps `i2d_PrivateKey`) produces the algorithm-specific
+  raw structure (e.g. `RSAPrivateKey` per RFC 3447, `ECPrivateKey` per RFC 5915).
+  Use `to_der_legacy` only for interoperability with legacy software that does
+  not support PKCS#8; some algorithms (e.g. post-quantum) may not support the
+  legacy format at all and will return an error.
 - **`Pkey<Public>::from_pem_in` uses `PEM_read_bio_PUBKEY_ex`** — unlike
   `X509::from_pem_in` (which ignores its `ctx` argument because no libctx-aware
   variant exists in OpenSSL 3.5), `Pkey<Public>::from_pem_in` genuinely binds

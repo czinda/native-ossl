@@ -729,6 +729,56 @@ impl Pkey<Public> {
     }
 }
 
+// ── Legacy DER encoding ──────────────────────────────────────────────────────
+
+impl<T: HasPrivate> Pkey<T> {
+    /// Encode this private key to legacy raw-key DER (not PKCS#8).
+    ///
+    /// Wraps `i2d_PrivateKey`.  The output is the algorithm-specific raw key
+    /// structure (e.g. `RSAPrivateKey` / RFC 3447 for RSA, `ECPrivateKey` /
+    /// RFC 5915 for EC) — **not** the `PrivateKeyInfo` / PKCS#8 wrapper.
+    ///
+    /// Use this for interoperability with software that requires the legacy
+    /// format.  For new code prefer [`to_pkcs8_der`](crate::pkey::Pkey::to_pkcs8_der)
+    /// (PKCS#8 / RFC 5958), which is algorithm-agnostic and more widely supported
+    /// by modern toolkits.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if serialisation fails (e.g. the algorithm does not support
+    /// legacy DER export, such as some post-quantum algorithms).
+    pub fn to_der_legacy(&self) -> Result<Vec<u8>, ErrorStack> {
+        // First call with null to query the required output length.
+        // SAFETY:
+        // - Non-null: `self.ptr` is non-null by `Pkey` constructor invariant.
+        // - Lifetime: `self.ptr` is valid for the duration of `self`; this call
+        //   does not store the pointer beyond the call.
+        // - Exclusivity / no data races: `&self` ensures no concurrent mutable
+        //   access to `self.ptr`; the null second argument means OpenSSL only
+        //   reads the key, it does not write through `pp`.
+        let len = unsafe { sys::i2d_PrivateKey(self.ptr, std::ptr::null_mut()) };
+        if len < 0 {
+            return Err(ErrorStack::drain());
+        }
+        let mut buf = vec![0u8; usize::try_from(len).unwrap_or(0)];
+        let mut out_ptr = buf.as_mut_ptr();
+        // SAFETY:
+        // - Non-null: `self.ptr` is non-null (constructor invariant).
+        // - `out_ptr` points into `buf` which has capacity `len` bytes; OpenSSL
+        //   writes exactly `len` bytes and advances `out_ptr` past the data.
+        // - Lifetime: `buf` is alive for the duration of this call; OpenSSL does
+        //   not retain the pointer after returning.
+        // - Exclusivity / no data races: `buf` is exclusively owned here; no
+        //   other reference to its backing memory exists during the call.
+        let written = unsafe { sys::i2d_PrivateKey(self.ptr, std::ptr::addr_of_mut!(out_ptr)) };
+        if written < 0 {
+            return Err(ErrorStack::drain());
+        }
+        buf.truncate(usize::try_from(written).unwrap_or(0));
+        Ok(buf)
+    }
+}
+
 // ── KeygenCtx — key generation ────────────────────────────────────────────────
 
 /// Context for generating asymmetric key pairs (`EVP_PKEY_CTX` in keygen mode).
@@ -2591,5 +2641,15 @@ mod tests {
             priv_key.public_eq(&pub_key2),
             "reloaded public key must equal original"
         );
+    }
+
+    /// `to_der_legacy` — generate an RSA key and verify that the legacy DER
+    /// output is non-empty (RSA has a well-defined `RSAPrivateKey` legacy format).
+    #[test]
+    fn pkey_to_der_legacy_produces_non_empty() {
+        let key = KeygenCtx::new(c"RSA").unwrap().generate().unwrap();
+
+        let der = key.to_der_legacy().unwrap();
+        assert!(!der.is_empty(), "legacy DER for RSA must be non-empty");
     }
 }

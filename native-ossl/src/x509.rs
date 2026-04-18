@@ -110,6 +110,27 @@ impl X509 {
         Self::from_pem(pem)
     }
 
+    /// Create a new, empty `X509` object bound to the given library context.
+    ///
+    /// Use this instead of the implicit-context `X509Builder::new` when you need
+    /// the certificate to be associated with a FIPS-isolated or otherwise
+    /// explicit `LibCtx`.  The `propq` (property query) argument is `NULL`,
+    /// meaning default provider properties are used.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if OpenSSL cannot allocate the certificate structure.
+    pub fn new_in(ctx: &Arc<crate::lib_ctx::LibCtx>) -> Result<Self, ErrorStack> {
+        // SAFETY:
+        // - ctx.as_ptr() is non-null (LibCtx constructor invariant)
+        // - propq is null → use default algorithm properties
+        let ptr = unsafe { sys::X509_new_ex(ctx.as_ptr(), std::ptr::null()) };
+        if ptr.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(unsafe { Self::from_ptr(ptr) })
+    }
+
     /// Load a certificate from DER bytes.
     ///
     /// Zero-copy: parses from the caller's slice without an intermediate buffer.
@@ -1599,6 +1620,19 @@ QPHivSGDiUhH6Q==\n\
         assert!(
             s.contains("CN="),
             "to_oneline output should contain CN=: {s:?}"
+        );
+    }
+
+    // ── X509::new_in tests ───────────────────────────────────────────────────
+
+    #[test]
+    fn x509_new_in_lib_ctx() {
+        use crate::lib_ctx::LibCtx;
+        let ctx = Arc::new(LibCtx::new().expect("LibCtx::new must succeed"));
+        let cert = X509::new_in(&ctx);
+        assert!(
+            cert.is_ok(),
+            "X509::new_in must succeed with a valid LibCtx"
         );
     }
 }

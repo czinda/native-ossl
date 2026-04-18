@@ -41,6 +41,24 @@ pub struct BrokenDownTime {
     pub second: u8,
 }
 
+// ── SignatureInfo — certificate signature algorithm metadata ──────────────────
+
+/// Decoded signature algorithm metadata from an [`X509`] certificate.
+///
+/// Returned by [`X509::signature_info`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignatureInfo {
+    /// NID of the digest algorithm used in the signature.
+    ///
+    /// `0` (`NID_undef`) for algorithms that do not use a separate
+    /// pre-hash step, such as Ed25519 and ML-DSA.
+    pub md_nid: i32,
+    /// NID of the public-key algorithm used in the signature.
+    pub pk_nid: i32,
+    /// Estimated security strength in bits (e.g. 128 for AES-128-equivalent).
+    pub security_bits: i32,
+}
+
 // ── X509 — owned certificate ──────────────────────────────────────────────────
 
 /// An X.509 certificate (`X509*`).
@@ -351,6 +369,51 @@ impl X509 {
         }
         // SAFETY: pkey is non-null (checked above)
         u32::try_from(unsafe { sys::EVP_PKEY_get_bits(pkey) }).ok()
+    }
+
+    /// Inspect the signature algorithm used in this certificate.
+    ///
+    /// Calls `X509_get_signature_info` to decode the signature algorithm fields
+    /// embedded in the certificate's `signatureAlgorithm` and `signature`
+    /// structures.
+    ///
+    /// `md_nid` is `0` (`NID_undef`) for algorithms that have no separate
+    /// pre-hash step, such as Ed25519 and ML-DSA (post-quantum lattice signatures
+    /// defined in FIPS 204).  Always check for `0` before using `md_nid` as a
+    /// digest identifier.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if OpenSSL cannot decode the signature algorithm (e.g. the
+    /// certificate's signature field is absent or uses an unrecognised OID).
+    pub fn signature_info(&self) -> Result<SignatureInfo, ErrorStack> {
+        let mut md_nid: std::ffi::c_int = 0;
+        let mut pk_nid: std::ffi::c_int = 0;
+        let mut security_bits: std::ffi::c_int = 0;
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - md_nid, pk_nid, security_bits are local stack variables; we pass
+        //   their addresses which are valid for the duration of this call
+        // - flags is null_mut(): we do not need the X509_SIG_INFO_TLS /
+        //   X509_SIG_INFO_VALID flags; OpenSSL accepts NULL for any out-param
+        // - &self ensures the certificate is not mutated concurrently
+        let rc = unsafe {
+            sys::X509_get_signature_info(
+                self.ptr,
+                &raw mut md_nid,
+                &raw mut pk_nid,
+                &raw mut security_bits,
+                std::ptr::null_mut(),
+            )
+        };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(SignatureInfo {
+            md_nid,
+            pk_nid,
+            security_bits,
+        })
     }
 
     /// Verify this certificate was signed by `key`.
@@ -1704,5 +1767,78 @@ QPHivSGDiUhH6Q==\n\
             );
         }
         // If count == 0, the test trivially passes: no extensions to check.
+    }
+}
+
+#[cfg(test)]
+mod signature_info_tests {
+    use super::*;
+    use crate::pkey::{KeygenCtx, Pkey, Private, Public};
+
+    fn make_ed25519_cert() -> (X509, Pkey<Private>, Pkey<Public>) {
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let priv_key = kgen.generate().unwrap();
+        let pub_key = Pkey::<Public>::from(priv_key.clone());
+
+        let mut name = X509NameOwned::new().unwrap();
+        name.add_entry_by_txt(c"CN", b"Ed25519 Sig Info Test")
+            .unwrap();
+
+        let cert = X509Builder::new()
+            .unwrap()
+            .set_version(2)
+            .unwrap()
+            .set_serial_number(42)
+            .unwrap()
+            .set_not_before_offset(0)
+            .unwrap()
+            .set_not_after_offset(365 * 86400)
+            .unwrap()
+            .set_subject_name(&name)
+            .unwrap()
+            .set_issuer_name(&name)
+            .unwrap()
+            .set_public_key(&pub_key)
+            .unwrap()
+            .sign(&priv_key, None)
+            .unwrap()
+            .build();
+
+        (cert, priv_key, pub_key)
+    }
+
+    /// Ed25519 is a "pre-hash-free" (one-shot) algorithm: the digest NID is
+    /// `NID_undef` (0) because there is no separate hashing step.
+    /// The public-key NID must correspond to "ED25519" in OpenSSL's OBJ table.
+    #[test]
+    fn x509_signature_info_ed25519() {
+        let (cert, _, _) = make_ed25519_cert();
+        let info = cert
+            .signature_info()
+            .expect("signature_info must succeed for a signed cert");
+
+        // Ed25519 uses no separate digest — md_nid must be NID_undef (0).
+        assert_eq!(
+            info.md_nid, 0,
+            "Ed25519 md_nid must be 0 (NID_undef); got {}",
+            info.md_nid
+        );
+
+        // pk_nid must be non-zero and must map to the "ED25519" short name.
+        assert_ne!(info.pk_nid, 0, "Ed25519 pk_nid must not be NID_undef");
+        let sn = nid_to_short_name(info.pk_nid)
+            .expect("Ed25519 pk_nid must have a short name in OpenSSL's OBJ table");
+        assert_eq!(
+            sn.to_bytes(),
+            b"ED25519",
+            "pk_nid short name must be ED25519; got {sn:?}"
+        );
+
+        // Security bits for Ed25519 are 128.
+        assert_eq!(
+            info.security_bits, 128,
+            "Ed25519 security bits must be 128; got {}",
+            info.security_bits
+        );
     }
 }

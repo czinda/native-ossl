@@ -244,6 +244,48 @@ impl X509 {
         Ok(unsafe { crate::pkey::Pkey::from_ptr(ptr) })
     }
 
+    /// Check whether the certificate's public key uses the named algorithm.
+    ///
+    /// Uses `X509_get0_pubkey` — no reference-count increment.  Call
+    /// [`Self::public_key`] if you need an owned [`crate::pkey::Pkey`] handle.
+    ///
+    /// Returns `false` if the certificate has no public key or if the algorithm
+    /// name does not match.
+    #[must_use]
+    pub fn public_key_is_a(&self, alg: &CStr) -> bool {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - X509_get0_pubkey returns a borrowed pointer valid while &self holds;
+        //   we do not store it and do not outlive this call
+        // - &self ensures no concurrent mutation of the certificate
+        let pkey = unsafe { sys::X509_get0_pubkey(self.ptr) };
+        if pkey.is_null() {
+            return false;
+        }
+        // SAFETY: pkey is non-null (checked above); alg.as_ptr() is valid for
+        // the duration of this call (CStr invariant)
+        unsafe { sys::EVP_PKEY_is_a(pkey, alg.as_ptr()) == 1 }
+    }
+
+    /// Bit size of the certificate's public key.
+    ///
+    /// Uses `X509_get0_pubkey` — no reference-count increment.
+    ///
+    /// Returns `None` if the certificate has no public key.
+    #[must_use]
+    pub fn public_key_bits(&self) -> Option<u32> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - X509_get0_pubkey returns a borrowed pointer valid while &self holds
+        // - &self ensures no concurrent mutation of the certificate
+        let pkey = unsafe { sys::X509_get0_pubkey(self.ptr) };
+        if pkey.is_null() {
+            return None;
+        }
+        // SAFETY: pkey is non-null (checked above)
+        u32::try_from(unsafe { sys::EVP_PKEY_get_bits(pkey) }).ok()
+    }
+
     /// Verify this certificate was signed by `key`.
     ///
     /// Returns `Ok(true)` if the signature is valid, `Ok(false)` if not, or
@@ -1311,4 +1353,29 @@ QPHivSGDiUhH6Q==\n\
         assert_eq!(bytes, &be[start..]);
     }
 
+    // ── public_key_is_a / public_key_bits tests ──────────────────────────────
+
+    #[test]
+    fn x509_public_key_is_a_ed25519() {
+        let (cert, _, _) = make_self_signed();
+        assert!(cert.public_key_is_a(c"ED25519"));
+        assert!(!cert.public_key_is_a(c"RSA"));
+    }
+
+    #[test]
+    fn x509_public_key_bits_ed25519() {
+        let (cert, _, _) = make_self_signed();
+        // Ed25519 keys are 255 bits / 32 bytes; OpenSSL reports 253 or 256 bits
+        // depending on version — just check it's non-zero.
+        let bits = cert.public_key_bits().unwrap();
+        assert!(bits > 0, "Ed25519 key must report non-zero bit size");
+    }
+
+    #[test]
+    fn x509_public_key_bits_agrees_with_public_key_method() {
+        let (cert, _, _) = make_self_signed();
+        let owned_bits = cert.public_key().unwrap().bits();
+        let borrow_bits = cert.public_key_bits().unwrap();
+        assert_eq!(owned_bits, borrow_bits);
+    }
 }

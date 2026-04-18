@@ -438,6 +438,35 @@ impl X509Name<'_> {
         }
     }
 
+    /// Return a one-line string representation of this distinguished name.
+    ///
+    /// Produces the legacy `/CN=.../O=.../C=...` slash-separated format via
+    /// `X509_NAME_oneline`.  Useful for logging and debugging, but **not
+    /// recommended** for structured access — use [`Self::entry`] or
+    /// [`Self::to_string`] (which honours RFC 2253 / RFC 4514 flags) instead.
+    ///
+    /// Returns `None` if OpenSSL fails to allocate the string.
+    #[must_use]
+    pub fn to_oneline(&self) -> Option<String> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - passing NULL + 0 causes OpenSSL to heap-allocate the result; we
+        //   take ownership and must free it with OPENSSL_free
+        let ptr = unsafe { sys::X509_NAME_oneline(self.ptr, std::ptr::null_mut(), 0) };
+        if ptr.is_null() {
+            return None;
+        }
+        // SAFETY: ptr is a valid NUL-terminated C string allocated by OpenSSL
+        let s = unsafe { std::ffi::CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned();
+        // SAFETY: ptr was allocated by OpenSSL; CRYPTO_free is the underlying
+        // implementation of the OPENSSL_free macro (OPENSSL_free is a C macro
+        // and cannot be bound directly — CRYPTO_free is the actual function)
+        unsafe { sys::CRYPTO_free(ptr.cast(), c"x509.rs".as_ptr(), 0) };
+        Some(s)
+    }
+
     /// Format the entire name as a single-line string.
     ///
     /// Uses `X509_NAME_print_ex` with `XN_FLAG_COMPAT` (traditional
@@ -1555,5 +1584,21 @@ QPHivSGDiUhH6Q==\n\
         // SHA-256 has NID 672 in OpenSSL; short name is "SHA256".
         let sn = nid_to_short_name(672).expect("NID 672 (SHA256) must be known");
         assert_eq!(sn.to_bytes(), b"SHA256");
+    }
+
+    // ── X509Name::to_oneline tests ───────────────────────────────────────────
+
+    #[test]
+    fn x509_name_oneline_returns_string() {
+        let (cert, _, _) = make_self_signed();
+        let name = cert.subject_name();
+        let s = name
+            .to_oneline()
+            .expect("to_oneline must return Some for a non-empty name");
+        // The legacy format includes "CN=" for the commonName entry.
+        assert!(
+            s.contains("CN="),
+            "to_oneline output should contain CN=: {s:?}"
+        );
     }
 }

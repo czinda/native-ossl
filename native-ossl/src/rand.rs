@@ -348,6 +348,34 @@ impl RandCtx {
         }
         Ok(GlobalRandCtx(std::mem::ManuallyDrop::new(RandCtx { ptr })))
     }
+
+    /// Return a reference to the process-wide **primary** DRBG.
+    ///
+    /// The primary DRBG is the root of the global DRBG hierarchy — the public
+    /// and private DRBGs are seeded from it. It is useful for diagnostics and
+    /// for configuring the root of a custom DRBG chain.
+    ///
+    /// Same ownership semantics as [`RandCtx::public`]: the returned
+    /// [`GlobalRandCtx`] does **not** free the pointer on drop.
+    ///
+    /// Requires OpenSSL 3.2+.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the primary DRBG is not yet initialised.
+    #[cfg(ossl320)]
+    pub fn primary() -> Result<GlobalRandCtx, crate::error::ErrorStack> {
+        // SAFETY:
+        // - null_mut() selects the default library context (acceptable per OpenSSL docs)
+        // - RAND_get0_primary returns a borrowed pointer to the process-wide DRBG;
+        //   ManuallyDrop ensures it is never freed through this handle
+        // - no mutable aliasing: all callers hold a shared borrow via GlobalRandCtx
+        let ptr = unsafe { sys::RAND_get0_primary(std::ptr::null_mut()) };
+        if ptr.is_null() {
+            return Err(crate::error::ErrorStack::drain());
+        }
+        Ok(GlobalRandCtx(std::mem::ManuallyDrop::new(RandCtx { ptr })))
+    }
 }
 
 // ── GlobalRandCtx (OpenSSL 3.2+) ─────────────────────────────────────────────
@@ -432,6 +460,24 @@ mod tests {
     fn rand_bytes_len() {
         let v = Rand::bytes(64).unwrap();
         assert_eq!(v.len(), 64);
+    }
+
+    #[cfg(ossl320)]
+    #[test]
+    fn rand_primary_is_accessible() {
+        let primary = RandCtx::primary().expect("primary DRBG must be initialised");
+        // The primary DRBG should be in the Ready state after OpenSSL initialisation.
+        assert_eq!(primary.state(), RandState::Ready);
+    }
+
+    #[cfg(ossl320)]
+    #[test]
+    fn rand_primary_strength_nonzero() {
+        let primary = RandCtx::primary().unwrap();
+        assert!(
+            primary.strength() > 0,
+            "primary DRBG must report non-zero strength"
+        );
     }
 
     #[test]

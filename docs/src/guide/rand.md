@@ -76,6 +76,21 @@ impl RandCtx {
 
     /// Current lifecycle state of this DRBG instance.
     pub fn state(&self) -> RandState;
+
+    // ── Global DRBG accessors (OpenSSL 3.2+) ──────────────────────────────────
+
+    /// Borrow the process-wide public DRBG. Does not free the pointer on drop.
+    #[cfg(ossl320)]
+    pub fn public() -> Result<GlobalRandCtx, ErrorStack>;
+
+    /// Borrow the process-wide private DRBG.
+    #[cfg(ossl320)]
+    pub fn private_global() -> Result<GlobalRandCtx, ErrorStack>;
+
+    /// Borrow the process-wide primary (root) DRBG.
+    /// The primary DRBG seeds both the public and private DRBGs.
+    #[cfg(ossl320)]
+    pub fn primary() -> Result<GlobalRandCtx, ErrorStack>;
 }
 
     #[cfg(ossl310)]
@@ -247,6 +262,10 @@ assert_eq!(ctx.state(), RandState::Ready);
 
 ## Design Notes
 
+- **`RandCtx::primary()` vs `public()` / `private_global()`** — the primary DRBG is the
+  root of the OpenSSL global DRBG hierarchy. Public and private DRBGs are re-seeded from
+  it. Use `primary()` to inspect the root state or chain a custom DRBG off the hierarchy
+  root. For generating random bytes, prefer `public()` or `Rand::fill`.
 - **`Rand::fill` vs `RandCtx`** — for most applications, `Rand::fill` and
   `Rand::fill_private` are sufficient. The explicit `RandCtx` API is for FIPS-validated
   use cases where the caller must manage the DRBG instance directly.

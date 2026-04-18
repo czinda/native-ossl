@@ -176,6 +176,30 @@ impl X509 {
         }
     }
 
+    /// Serial number as a big-endian byte slice.
+    ///
+    /// Complementary to [`Self::serial_number`] for serials that exceed `i64::MAX`.
+    /// The bytes are the raw content octets of the DER `INTEGER`, not including
+    /// the tag or length.
+    ///
+    /// Returns `None` if the serial field is absent.
+    #[must_use]
+    pub fn serial_number_bytes(&self) -> Option<Vec<u8>> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - X509_get_serialNumber returns a pointer embedded in the X509 object;
+        //   it is valid for as long as self is alive
+        // - &self ensures the certificate is not mutated while we read the field
+        let ai = unsafe { sys::X509_get_serialNumber(self.ptr) };
+        if ai.is_null() {
+            return None;
+        }
+        // SAFETY: ai is non-null (checked above) and lives for the duration of
+        // &self; ASN1_INTEGER is typedef'd to ASN1_STRING in OpenSSL, so the
+        // cast to *const ASN1_STRING is safe.
+        Some(unsafe { asn1_string_data(ai.cast()) }.to_vec())
+    }
+
     /// Validity `notBefore` as a human-readable UTC string.
     ///
     /// The format is `"Mmm DD HH:MM:SS YYYY GMT"` (OpenSSL default).
@@ -1264,5 +1288,27 @@ QPHivSGDiUhH6Q==\n\
         assert_eq!(nid_from_text(c"9.9.9.9.9.9.9.9"), None);
     }
 
+    // ── serial_number_bytes tests ────────────────────────────────────────────
+
+    #[test]
+    fn x509_serial_number_bytes_small_serial() {
+        let (cert, _, _) = make_self_signed();
+        // set_serial_number(1) → bytes should be [0x01].
+        let bytes = cert.serial_number_bytes().unwrap();
+        assert!(!bytes.is_empty());
+        assert_eq!(*bytes.last().unwrap(), 1u8);
+    }
+
+    #[test]
+    fn x509_serial_number_bytes_consistent_with_serial_number() {
+        let (cert, _, _) = make_self_signed();
+        let bytes = cert.serial_number_bytes().unwrap();
+        let n = cert.serial_number().unwrap();
+        // For small positives: the big-endian bytes equal the i64 value.
+        let be = n.to_be_bytes();
+        // strip leading zeros to match OpenSSL's minimal encoding
+        let start = be.iter().position(|&b| b != 0).unwrap_or(7);
+        assert_eq!(bytes, &be[start..]);
+    }
 
 }

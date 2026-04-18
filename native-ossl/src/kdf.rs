@@ -109,6 +109,21 @@ impl KdfCtx {
         crate::ossl_call!(sys::EVP_KDF_CTX_set_params(self.ptr, params.as_ptr()))
     }
 
+    /// Retrieve parameter values from this KDF context.
+    ///
+    /// Build a [`Params`][crate::params::Params] with placeholder values for
+    /// the keys you want, call this method, then read back with `params.get_*`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `EVP_KDF_CTX_get_params` fails.
+    pub fn get_params(&self, params: &mut crate::params::Params<'_>) -> Result<(), ErrorStack> {
+        // SAFETY:
+        // - self.ptr is non-null (constructor invariant)
+        // - params.as_mut_ptr() is valid for the duration of this call
+        // - &self ensures no concurrent mutable access to self.ptr
+        crate::ossl_call!(sys::EVP_KDF_CTX_get_params(self.ptr, params.as_mut_ptr()))
+    }
 }
 
 impl Drop for KdfCtx {
@@ -1041,4 +1056,51 @@ mod tests {
         assert_ne!(out1, out2, "ExtractAndExpand and ExpandOnly must differ");
     }
 
+    /// `get_params` can query a KDF context for its current parameters.
+    ///
+    /// We set up an HKDF context with specific parameters, then retrieve the
+    /// mode parameter back via `get_params` and confirm the round-trip value.
+    #[test]
+    fn kdf_get_params_mode() {
+        use crate::params::ParamBuilder;
+
+        let digest = DigestAlg::fetch(c"SHA2-256", None).unwrap();
+        let name_ptr = unsafe { sys::OBJ_nid2sn(digest.nid()) };
+        assert!(!name_ptr.is_null());
+        let name = unsafe { std::ffi::CStr::from_ptr(name_ptr) };
+
+        let params = ParamBuilder::new()
+            .unwrap()
+            .push_utf8_string(c"digest", name)
+            .unwrap()
+            .push_uint(c"mode", HkdfMode::ExtractOnly.as_uint())
+            .unwrap()
+            .push_octet_slice(c"key", &[0x0b_u8; 22])
+            .unwrap()
+            .push_octet_slice(c"salt", b"some-salt")
+            .unwrap()
+            .build()
+            .unwrap();
+
+        let alg = KdfAlg::fetch(c"HKDF").unwrap();
+        let mut ctx = KdfCtx::new(&alg).unwrap();
+        // Drive the context so the params are committed.
+        let mut out = [0u8; 32];
+        ctx.derive(&mut out, &params).unwrap();
+
+        // Query the mode back. Build a query array with mode = 0 as placeholder.
+        let mut query = ParamBuilder::new()
+            .unwrap()
+            .push_uint(c"mode", 0)
+            .unwrap()
+            .build()
+            .unwrap();
+        ctx.get_params(&mut query).unwrap();
+        let mode_val = query.get_uint(c"mode").unwrap();
+        assert_eq!(
+            mode_val,
+            HkdfMode::ExtractOnly.as_uint(),
+            "get_params must return the mode that was set"
+        );
+    }
 }

@@ -274,6 +274,12 @@ impl KdfCtx {
     /// Wraps `EVP_KDF_CTX_set_params`. Useful for changing HKDF mode (e.g.
     /// extract-only vs. expand-only) or updating salt/key between derivations.
     pub fn set_params(&mut self, params: &Params<'_>) -> Result<(), ErrorStack>;
+
+    /// Retrieve current parameter values from this context.
+    ///
+    /// Wraps `EVP_KDF_CTX_get_params`. Build a `Params` with placeholder
+    /// values for the keys you want, call this, then read back with `params.get_*`.
+    pub fn get_params(&self, params: &mut Params<'_>) -> Result<(), ErrorStack>;
 }
 ```
 
@@ -457,6 +463,11 @@ ctx.derive(&mut out, &params)?;
   same algorithm but different parameters. The typed builders (`HkdfBuilder`, etc.)
   always create a fresh context; use `KdfCtx` directly when re-parameterisation
   matters.
+- **`get_params` query pattern** — `KdfCtx::get_params` follows the OpenSSL
+  query-array pattern: build a `Params` with placeholder values (e.g.
+  `push_uint(c"mode", 0)`) for the keys you want, pass it by `&mut`, and read
+  the filled-in values with `params.get_uint(c"mode")` etc. Only keys present in
+  the query array are filled; unknown keys are silently skipped by OpenSSL.
 - **Builders are consumed by `derive`** — create a new builder for each derivation.
   This prevents accidental reuse of parameters from a previous call.
 - **No context stored in builder** — `KdfAlg` and `KdfCtx` are created inside

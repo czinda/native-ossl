@@ -372,6 +372,7 @@ fn allow_kdf_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "EVP_KDF_CTX_free",
         "EVP_KDF_derive",
         "EVP_KDF_CTX_set_params",
+        "EVP_KDF_CTX_get_params",
         "EVP_KDF_HKDF_MODE_EXTRACT_AND_EXPAND",
         "EVP_KDF_HKDF_MODE_EXTRACT_ONLY",
         "EVP_KDF_HKDF_MODE_EXPAND_ONLY",

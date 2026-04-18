@@ -49,15 +49,14 @@ is already done.
 > exposed as `Bio::read`, `read_ex`, `write`, `push`, `pop`; `BorrowedBio<'a>` for `next` and
 > `find_type`. New guide page at `docs/src/guide/bio.md`.
 
-## X.509 Certificates — 7 gaps
+## X.509 Certificates — 4 gaps
+
+> **Resolved in PR #16:** `X509_new_ex` → `X509::new_in(&Arc<LibCtx>)`, `X509_NAME_oneline` → `X509Name::to_oneline()`, `X509_get_ext_d2i` → `X509::extension_der(nid)` (DER bytes via `X509_get_ext_by_NID` chain).
 
 | Function | Notes |
 |----------|-------|
-| `X509_new_ex` | Construct a new cert in a specific `OSSL_LIB_CTX` — needed for FIPS-aware cert building |
 | `X509_get_serialNumber` | Mutable accessor for serial (vs `get0` read-only variant already wrapped) |
 | `X509_get0_pubkey` | Borrow the embedded public key without increasing refcount — already bound, should be wrapped alongside `get_pubkey` |
-| `X509_get_ext_d2i` | Decode an extension by NID directly to a typed struct — cleaner than the raw extension API |
-| `X509_NAME_oneline` | Legacy one-line DN formatter; useful for logging |
 | `X509_CRL_new` | Already in the CRL subsystem gap too; see X.509 CRL section |
 | `X509_CRL_new_ex` | As above with lib-ctx |
 
@@ -99,14 +98,10 @@ counts due to overlapping grouping. They represent a single work item.
 > key comparison pattern `pkey.is_a(nid_to_short_name(pknid)?)`. See
 > [[topics/sigalg-determination]] and [[concepts/provider-key-nid-comparison]].
 
-## TLS/SSL — 2 gaps
+## TLS/SSL — 0 gaps
 
-| Function | Notes |
-|----------|-------|
-| `SSL_CTX_load_verify_locations` | Load CA trust anchors from a file or directory path — needed by `SslCtxBuilder<Client>::ca_bundle_file()` |
-| `SSL_get_peer_cert_chain` | Retrieve the full peer certificate chain (not just the leaf) |
-
-> **`SSL_get_session` resolved in PR #11** — `Ssl::session() -> Option<BorrowedSslSession<'_>>` using `ManuallyDrop` + `PhantomData` lifetime pattern.
+> **All TLS/SSL gaps resolved.**
+> `SSL_get_session` → `Ssl::session()` (PR #11); `SSL_CTX_load_verify_locations` bound and used by `SslCtxBuilder<Client>::ca_bundle_file()` (PR #14); `SSL_get_peer_cert_chain` → `Ssl::peer_cert_chain()` (PR #15).
 
 ## RAND (legacy) — 0 gaps
 
@@ -114,7 +109,7 @@ counts due to overlapping grouping. They represent a single work item.
 
 ## Summary by effort
 
-**Resolved since last report** (wrapped in PRs #4–#13):
+**Resolved since last report** (wrapped in PRs #4–#16, #9–#14 merged):
 - `EVP_MD_CTX_get0_md` → `DigestCtx::alg()` (PR #4)
 - `OBJ_sn2nid` → `nid_from_short_name()`, `OBJ_txt2nid` → `nid_from_text()` (PR #5)
 - `X509_get_serialNumber` → `X509::serial_number_bytes()` (PR #5)
@@ -123,28 +118,29 @@ counts due to overlapping grouping. They represent a single work item.
 - `EVP_PKEY_get_size` → `Pkey::max_output_size()` (PR #8)
 - `ASN1_TIME_to_tm` → `X509::not_before_tm()` / `not_after_tm()` (PR #8)
 - `RAND_get0_primary` → `RandCtx::primary()` (PR #8)
-- `EVP_MAC_CTX_get_block_size` → `MacCtx::block_size()` (PR #9)
-- `EVP_MAC_CTX_get0_mac` → `MacCtx::alg()` (PR #9)
-- `EVP_RAND_get_params` → `RandAlg::params_strength()` (PR #10)
-- `SSL_get_session` → `Ssl::session()` + `BorrowedSslSession<'_>` (PR #11)
-- `BIO_read`, `BIO_read_ex`, `BIO_write`, `BIO_push`, `BIO_pop`, `BIO_next`, `BIO_find_type` → full public `Bio` API + `BorrowedBio<'a>` (PR #12)
-- `OCSP_BASICRESP_new`, `OCSP_CERTID_new`, `OCSP_RESPONSE_new`, `OCSP_resp_find`, `OCSP_resp_get0`, `OCSP_single_get0_status` → OCSP responder API + `BorrowedOcspSingleResp<'a>` + `OcspRevokeReason` (PR #13)
+- `EVP_MAC_CTX_get_block_size` → `MacCtx::block_size()` (PR #9, merged)
+- `EVP_MAC_CTX_get0_mac` → `MacCtx::alg()` (PR #9, merged)
+- `EVP_RAND_get_params` → `RandAlg::params_strength()` (PR #10, merged)
+- `SSL_get_session` → `Ssl::session()` + `BorrowedSslSession<'_>` (PR #11, merged)
+- `BIO_read`, `BIO_read_ex`, `BIO_write`, `BIO_push`, `BIO_pop`, `BIO_next`, `BIO_find_type` → full public `Bio` API + `BorrowedBio<'a>` (PR #12, merged)
+- `OCSP_BASICRESP_new`, `OCSP_CERTID_new`, `OCSP_RESPONSE_new`, `OCSP_resp_find`, `OCSP_resp_get0`, `OCSP_single_get0_status` → OCSP responder API + `BorrowedOcspSingleResp<'a>` + `OcspRevokeReason` (PR #13, merged)
+- `SSL_CTX_load_verify_locations`, `SSL_CTX_set1_host`, `SSL_CTX_set_alpn_protos`, `SSL_set1_host` → `SslCtxBuilder<Client>` methods (PR #14, merged)
+- `SSL_get_peer_cert_chain` → `Ssl::peer_cert_chain()` (PR #15, open)
+- `X509_new_ex` → `X509::new_in()`, `X509_NAME_oneline` → `X509Name::to_oneline()`, `X509_get_ext_d2i` → `X509::extension_der()` (PR #16, open)
 
 **Newly identified — not yet bound** (needed for provider-aware certificate inspection):
 - `X509_get_signature_info` — splits signature algorithm into mdnid + pknid + secbits
 - `EVP_PKEY_get_default_digest_name` — hash-on-sign detection for Ed25519 / ML-DSA
 
-**New ergonomics layer — PR #14:**
-- `SslCtxBuilder<Server>` / `SslCtxBuilder<Client>` — typestate fluent builder (sealed `Role` trait, `mem::forget` ownership transfer in `build()`, `alpn_protos_list(&[&str])`, `verify_hostname` on builder + `Ssl::set_verify_hostname` per-connection). New FFI bindings: `SSL_CTX_load_verify_locations`, `SSL_CTX_set1_host`, `SSL_CTX_set_alpn_protos`, `SSL_set1_host`.
+**New ergonomics layer — PR #14 (merged):**
+- `SslCtxBuilder<Server>` / `SslCtxBuilder<Client>` — typestate fluent builder
 
 **Remaining bound-but-unwrapped gaps:**
 - `EVP_CIPHER_CTX_get_params` — AEAD tag-length queries
 - `EVP_KDF_CTX_set_params` — re-parameterisation pattern
 - `EVP_PKEY_CTX_get_params` — read keygen-negotiated params
 - `EVP_PKEY_paramgen_init` + `EVP_PKEY_paramgen` — DH/DSA parameter generation
-- `SSL_CTX_load_verify_locations` — needed by `SslCtxBuilder<Client>::ca_bundle_file()`
-- `SSL_get_peer_cert_chain` — full peer cert chain retrieval
-- `X509_new_ex`, `X509_get_ext_d2i`, `X509_NAME_oneline` — X.509 cert construction/formatting
+- `X509_get_serialNumber` (mutable), `X509_get0_pubkey` (borrow) — stale from original report, may already be done (verify)
 - `X509_CRL_new`, `X509_CRL_new_ex`, `d2i_X509_CRL_bio`, `i2d_X509_CRL_bio` — CRL I/O
 - `PKCS12_new` — PKCS#12 builder
 

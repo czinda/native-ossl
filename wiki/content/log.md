@@ -4,6 +4,16 @@ Append-only record of ingests, queries, and updates.
 
 <!-- wiki-ingest appends entries here -->
 
+## [2026-04-18] wrap | SSL_get_peer_cert_chain → Ssl::peer_cert_chain (PR #15, open)
+
+- Pages updated: [[topics/priority-gaps]]
+- Key finding: `Ssl::peer_cert_chain() -> Option<Vec<X509>>` using the existing `OPENSSL_sk_num`/`OPENSSL_sk_value` + `X509_up_ref` stack-iteration pattern (same as `X509StoreCtx::chain` in x509.rs — no new build.rs changes needed). OpenSSL server-side quirk: `SSL_get_peer_cert_chain` omits the client leaf from the chain; `peer_certificate()` is still needed to obtain the leaf on the server side.
+
+## [2026-04-18] wrap | X509_NAME_oneline, X509_new_ex, extension_der (PR #16, open)
+
+- Pages updated: [[topics/priority-gaps]]
+- Key finding: Three X.509 wrappers in 3 commits. `X509Name::to_oneline()` calls `CRYPTO_free` (not `OPENSSL_free` which is a C macro bindgen can't bind — `CRYPTO_free` added to allowlist). `X509::new_in(&Arc<LibCtx>)` for FIPS-aware cert construction. `X509::extension_der(nid) -> Option<&[u8]>` via `X509_get_ext_by_NID` + `X509_EXTENSION_get_data` + `ASN1_STRING_get0_data` (zero-copy borrowed slice) rather than the opaque `void*` return of `X509_get_ext_d2i`.
+
 ## [2026-04-18] feat | SslCtxBuilder<R> typestate builder for server and client TLS contexts (PR #14)
 
 - Pages updated: [[topics/priority-gaps]]

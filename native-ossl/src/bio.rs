@@ -16,6 +16,7 @@
 use crate::error::ErrorStack;
 use native_ossl_sys as sys;
 use std::marker::PhantomData;
+use std::mem::ManuallyDrop;
 use std::ptr;
 
 // ── MemBio — writable in-memory BIO ──────────────────────────────────────────
@@ -280,6 +281,45 @@ impl Bio {
         // n >= 0 is guaranteed by the check above; unwrap is infallible.
         Ok(usize::try_from(n).unwrap_or(0))
     }
+
+    // ── Chain management ─────────────────────────────────────────────────────
+
+    /// Append `next` after `self` in the BIO chain.
+    ///
+    /// Ownership of `next` is transferred into the chain; it must **not** be
+    /// freed separately.  Returns `self` with the chain extended.
+    ///
+    /// Corresponds to `BIO_push(self, next)`.
+    #[must_use]
+    pub fn push(self, next: Bio) -> Bio {
+        // Prevent Rust from calling BIO_free on `next` — the chain now owns it.
+        let next_raw = ManuallyDrop::new(next).ptr;
+        // Prevent Rust from calling BIO_free on `self` — we return the new owner.
+        let self_raw = ManuallyDrop::new(self).ptr;
+        // SAFETY: both pointers are valid, non-null BIO*s.  BIO_push transfers
+        //         ownership of `next_raw` into the chain headed by `self_raw`.
+        let result = unsafe { sys::BIO_push(self_raw, next_raw) };
+        // BIO_push always returns its first argument; wrap it as the owning Bio.
+        Bio { ptr: result }
+    }
+
+    /// Remove `self` from its chain and return the rest of the chain.
+    ///
+    /// After this call `self` is a standalone BIO.  Returns `None` if `self`
+    /// was the only (or last) element in the chain.
+    ///
+    /// Corresponds to `BIO_pop(self)`.
+    #[must_use]
+    pub fn pop(&mut self) -> Option<Bio> {
+        // SAFETY: `self.ptr` is a valid, non-null BIO*.  BIO_pop detaches `self`
+        //         from the chain and returns the next BIO (now an independent owner).
+        let next = unsafe { sys::BIO_pop(self.ptr) };
+        if next.is_null() {
+            None
+        } else {
+            Some(Bio { ptr: next })
+        }
+    }
 }
 
 impl Clone for Bio {
@@ -388,5 +428,32 @@ mod tests {
         let nread = bio.read_ex(&mut buf).unwrap();
         assert_eq!(nread, payload.len());
         assert_eq!(&buf[..nread], payload);
+    }
+
+    #[test]
+    fn bio_chain_push_and_pop() {
+        // Create two independent mem BIOs and push one after the other.
+        // After pop(), the tail is returned as an independent owner.
+        // SAFETY: BIO_new / BIO_s_mem create valid mem BIOs.
+        let ptr1 = unsafe { sys::BIO_new(sys::BIO_s_mem()) };
+        let ptr2 = unsafe { sys::BIO_new(sys::BIO_s_mem()) };
+        assert!(!ptr1.is_null());
+        assert!(!ptr2.is_null());
+
+        let bio1 = unsafe { Bio::from_ptr_owned(ptr1) };
+        let bio2 = unsafe { Bio::from_ptr_owned(ptr2) };
+
+        // Remember ptr2 before ownership moves into the chain.
+        let raw2 = bio2.as_ptr();
+
+        // Push bio2 after bio1; bio1 takes ownership of the chain.
+        let mut chain = bio1.push(bio2);
+
+        // pop() detaches chain from its successor; returns Some(bio2_owner).
+        let detached = chain.pop().expect("pop must return the detached tail");
+        assert_eq!(detached.as_ptr(), raw2);
+
+        // After pop, chain has no more successor (pop() on a lone BIO returns None).
+        assert!(chain.pop().is_none());
     }
 }

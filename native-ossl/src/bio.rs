@@ -262,6 +262,24 @@ impl Bio {
         ))?;
         Ok(readbytes)
     }
+
+    /// Write `buf` into the BIO.
+    ///
+    /// Returns the number of bytes actually written.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` on I/O error (when `BIO_write` returns -1).
+    pub fn write(&mut self, buf: &[u8]) -> Result<usize, ErrorStack> {
+        let len = i32::try_from(buf.len()).unwrap_or(i32::MAX);
+        // SAFETY: `self.ptr` is a valid, non-null BIO*; `buf` is a live immutable slice.
+        let n = unsafe { sys::BIO_write(self.ptr, buf.as_ptr().cast(), len) };
+        if n < 0 {
+            return Err(ErrorStack::drain());
+        }
+        // n >= 0 is guaranteed by the check above; unwrap is infallible.
+        Ok(usize::try_from(n).unwrap_or(0))
+    }
 }
 
 impl Clone for Bio {
@@ -335,5 +353,40 @@ mod tests {
 
         // Both should point to the same BIO object.
         assert_eq!(bio.as_ptr(), bio2.as_ptr());
+    }
+
+    #[test]
+    fn bio_mem_write_then_read() {
+        // Create a mem BIO, write bytes, read them back via Bio::read.
+        // SAFETY: BIO_new / BIO_s_mem are the canonical way to create a mem BIO.
+        let raw = unsafe { sys::BIO_new(sys::BIO_s_mem()) };
+        assert!(!raw.is_null());
+        let mut bio = unsafe { Bio::from_ptr_owned(raw) };
+
+        let payload = b"hello, BIO";
+        let written = bio.write(payload).unwrap();
+        assert_eq!(written, payload.len());
+
+        let mut buf = [0u8; 64];
+        let nread = bio.read(&mut buf).unwrap();
+        assert_eq!(nread, payload.len());
+        assert_eq!(&buf[..nread], payload);
+    }
+
+    #[test]
+    fn bio_read_ex() {
+        // Same as bio_mem_write_then_read but uses read_ex to verify readbytes count.
+        // SAFETY: BIO_new / BIO_s_mem create a valid mem BIO.
+        let raw = unsafe { sys::BIO_new(sys::BIO_s_mem()) };
+        assert!(!raw.is_null());
+        let mut bio = unsafe { Bio::from_ptr_owned(raw) };
+
+        let payload = b"read_ex test";
+        bio.write(payload).unwrap();
+
+        let mut buf = [0u8; 64];
+        let nread = bio.read_ex(&mut buf).unwrap();
+        assert_eq!(nread, payload.len());
+        assert_eq!(&buf[..nread], payload);
     }
 }

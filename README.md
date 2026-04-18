@@ -1,11 +1,12 @@
 # native-ossl
 
-Safe, zero-copy Rust wrappers for the OpenSSL 3.x EVP API.
+Safe, idiomatic Rust wrappers for modern OpenSSL (3.0.7+, 4.x).
 
 `native-ossl` gives Rust code direct access to the OpenSSL cryptographic
 library already installed on the system — no reimplementation, no vendored
-C code by default, no protocol logic added on top. Every API maps to a single
-OpenSSL concept: algorithm descriptors, stateful contexts, key objects.
+C code by default, no protocol logic added on top. The API covers the full
+public OpenSSL stack: EVP algorithms, asymmetric keys, TLS, X.509, OCSP,
+PKCS#12, BIO, and provider/library-context management.
 
 ## What is provided
 

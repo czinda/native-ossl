@@ -1271,7 +1271,7 @@ pub fn nid_from_text(s: &CStr) -> Option<i32> {
 /// The returned string points to OpenSSL's static object table; its lifetime
 /// is `'static` and no allocation is performed.
 ///
-/// Use this together with [`Pkey::is_a`] to perform provider-aware key-type
+/// Use this together with [`crate::pkey::Pkey::is_a`] to perform provider-aware key-type
 /// comparison: `pkey.is_a(nid_to_short_name(pknid)?)`.
 #[must_use]
 pub fn nid_to_short_name(nid: i32) -> Option<&'static CStr> {

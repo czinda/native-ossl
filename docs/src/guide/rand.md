@@ -44,6 +44,13 @@ impl RandAlg {
     /// (e.g. a FIPS-isolated LibCtx).
     pub fn fetch_in(ctx: &Arc<LibCtx>, name: &CStr, props: Option<&CStr>)
         -> Result<Self, ErrorStack>;
+
+    /// Security strength of the algorithm descriptor in bits.
+    ///
+    /// Calls `EVP_RAND_get_params` with the `"strength"` key.
+    /// Useful for verifying that a fetched algorithm meets a minimum strength
+    /// requirement before creating a `RandCtx` from it.
+    pub fn params_strength(&self) -> Result<u32, ErrorStack>;
 }
 
 pub struct RandCtx { /* EVP_RAND_CTX* */ }

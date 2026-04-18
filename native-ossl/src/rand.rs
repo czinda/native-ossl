@@ -73,6 +73,33 @@ impl RandAlg {
     pub(crate) fn as_ptr(&self) -> *mut sys::EVP_RAND {
         self.ptr
     }
+
+    /// Security strength of this algorithm descriptor in bits.
+    ///
+    /// Calls `EVP_RAND_get_params` with the `"strength"` key to read the
+    /// declared security strength of the algorithm (e.g. 256 for CTR-DRBG
+    /// with AES-256, 128 for HMAC-DRBG with SHA-256).
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the OpenSSL parameter query fails.
+    pub fn params_strength(&self) -> Result<u32, ErrorStack> {
+        // Build a one-element query array with an initial value of 0.
+        // OSSL_PARAM_BLD_push_uint records the key name and the u32 type;
+        // EVP_RAND_get_params fills in the actual value in-place.
+        let mut params = crate::params::ParamBuilder::new()?
+            .push_uint(c"strength", 0)?
+            .build()?;
+        // SAFETY:
+        // - self.ptr is non-null: guaranteed by `fetch` / `fetch_in` which
+        //   return Err on null before constructing RandAlg.
+        // - Lifetime: params lives for the duration of this call; the mutable
+        //   pointer is valid until params is dropped at the end of this scope.
+        // - Exclusivity: no other reference to the Params array exists; we
+        //   own it exclusively for the duration of this call.
+        crate::ossl_call!(sys::EVP_RAND_get_params(self.ptr, params.as_mut_ptr()))?;
+        params.get_uint(c"strength")
+    }
 }
 
 impl Drop for RandAlg {
@@ -477,6 +504,23 @@ mod tests {
         assert!(
             primary.strength() > 0,
             "primary DRBG must report non-zero strength"
+        );
+    }
+
+    #[test]
+    fn ctr_drbg_params_strength_nonzero() {
+        let alg = RandAlg::fetch(c"CTR-DRBG", None).unwrap();
+        let strength = alg.params_strength().unwrap();
+        assert!(strength > 0, "CTR-DRBG must report non-zero strength");
+    }
+
+    #[test]
+    fn hmac_drbg_params_strength_plausible() {
+        let alg = RandAlg::fetch(c"HMAC-DRBG", None).unwrap();
+        let strength = alg.params_strength().unwrap();
+        assert!(
+            strength >= 128,
+            "HMAC-DRBG strength must be at least 128 bits, got {strength}"
         );
     }
 

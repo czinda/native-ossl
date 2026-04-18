@@ -4,6 +4,11 @@ Append-only record of ingests, queries, and updates.
 
 <!-- wiki-ingest appends entries here -->
 
+## [2026-04-18] feat | SslCtxBuilder<R> typestate builder for server and client TLS contexts (PR #14)
+
+- Pages updated: [[topics/priority-gaps]]
+- Key finding: New `SslCtxBuilder<Server>` / `SslCtxBuilder<Client>` fluent builder layered on top of the existing `SslCtx` (which is unchanged). Sealed `Role` trait with `Server`/`Client` markers gates role-specific methods at compile time. Builder holds `SSL_CTX*` exclusively; `Drop` handles early-return safety; `mem::forget` in `build()` transfers ownership to `SslCtx` without double-free. Includes `alpn_protos_list(&[&str])` convenience alongside raw `alpn_protocols(&[u8])`, context-level `verify_hostname()` on `SslCtxBuilder<Client>`, and per-connection `Ssl::set_verify_hostname()` for multi-host clients. New FFI bindings added: `SSL_CTX_load_verify_locations`, `SSL_CTX_set1_host`, `SSL_CTX_set_alpn_protos`, `SSL_set1_host`.
+
 ## [2026-04-18] wrap | Parallel batch PRs #10–#13: RAND/SSL/BIO/OCSP medium gaps
 
 - Pages updated: [[topics/priority-gaps]]

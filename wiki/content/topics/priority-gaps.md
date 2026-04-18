@@ -134,8 +134,8 @@ counts due to overlapping grouping. They represent a single work item.
 - `X509_get_signature_info` — splits signature algorithm into mdnid + pknid + secbits
 - `EVP_PKEY_get_default_digest_name` — hash-on-sign detection for Ed25519 / ML-DSA
 
-**In progress — new API design** (not a bound-but-unwrapped gap; new ergonomics layer):
-- `SslCtxBuilder<Server>` / `SslCtxBuilder<Client>` — typestate fluent builder for TLS context configuration
+**New ergonomics layer — PR #14:**
+- `SslCtxBuilder<Server>` / `SslCtxBuilder<Client>` — typestate fluent builder (sealed `Role` trait, `mem::forget` ownership transfer in `build()`, `alpn_protos_list(&[&str])`, `verify_hostname` on builder + `Ssl::set_verify_hostname` per-connection). New FFI bindings: `SSL_CTX_load_verify_locations`, `SSL_CTX_set1_host`, `SSL_CTX_set_alpn_protos`, `SSL_set1_host`.
 
 **Remaining bound-but-unwrapped gaps:**
 - `EVP_CIPHER_CTX_get_params` — AEAD tag-length queries

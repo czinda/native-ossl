@@ -4,6 +4,16 @@ Append-only record of ingests, queries, and updates.
 
 <!-- wiki-ingest appends entries here -->
 
+## [2026-04-18] analysis | Re-analysis of bound-but-not-wrapped gaps against current main
+
+- Pages updated: [[topics/priority-gaps]]
+- Key finding: Fresh grep of native-ossl/src/ revealed several wiki entries were stale: `EVP_MD_CTX_get0_md` already wrapped as `DigestCtx::alg()` (PR #4); `d2i_X509_CRL_bio` / `i2d_X509_CRL_bio` already wrapped as `X509Crl::from_der/to_der`; `X509_get_serialNumber` and `X509_get0_pubkey` already wrapped. New gaps identified: 5 OSSL_PARAM in-place setters, `BIO_pending`/`BIO_wpending`, `EVP_RAND_set_params`, LibCtx-aware key I/O trio, `EVP_MD_CTX_serialize/deserialize` (ossl_v400), `X509_VERIFY_PARAM_set_hostflags`. Three functions not yet in allowlist: `X509_get_signature_info`, `EVP_PKEY_get_default_digest_name`, `EVP_KDF_CTX_get_params/get_kdf_size`.
+
+## [2026-04-18] decision | Defer EVP_PKEY_paramgen_init + EVP_PKEY_paramgen
+
+- Pages updated: [[topics/priority-gaps]]
+- Key finding: DH/DSA domain parameter generation is not worth implementing. TLS 1.3 removed finite-field DHE; NIST FIPS 186-5 retired DSA for new key generation; ECDH/ECDSA/post-quantum algorithms have no domain parameters. Zero DH/DSA usage found in native-ossl codebase. Implementation cost is high (new `ParamgenCtx` typestate). EVP PKEY gap count updated to 0; paramgen functions moved to intentionally-deferred list.
+
 ## [2026-04-18] wrap | Params-related gaps: cipher, kdf, pkey (PRs #17–#19, open)
 
 - Pages updated: [[topics/priority-gaps]]

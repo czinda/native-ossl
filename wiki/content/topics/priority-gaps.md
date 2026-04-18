@@ -1,17 +1,20 @@
 # Priority Gaps — Bound-but-not-wrapped Functions
 
-**Last updated:** 2026-04-18
+**Last updated:** 2026-04-18 (re-analysed against current main)
 
-These 61 functions are already bound at the FFI level in `native-ossl-sys` but have no
+These functions are already bound at the FFI level in `native-ossl-sys` but have no
 idiomatic safe Rust API in `native-ossl`. They are the **highest-value contribution targets**
 because the hardest part (writing the bindgen allowlist entry and verifying the C signature)
 is already done.
 
-## EVP Digest — 1 gap
+## EVP Digest — 2 gaps (version-gated)
+
+> **`EVP_MD_CTX_get0_md` is already wrapped** as `DigestCtx::alg()` (PR #4, merged) — previous count was stale.
 
 | Function | Notes |
 |----------|-------|
-| `EVP_MD_CTX_get0_md` | Returns the `EVP_MD` associated with a live context — useful for introspection (e.g., getting the algorithm from a context returned by another API) |
+| `EVP_MD_CTX_serialize` | Serialize a live mid-computation digest context to opaque bytes — enables forked/parallel hashing or checkpoint resumption (`#[cfg(ossl_v400)]`) |
+| `EVP_MD_CTX_deserialize` | Restore a serialized context (`#[cfg(ossl_v400)]`) |
 
 ## EVP Cipher — 0 gaps
 
@@ -30,14 +33,11 @@ is already done.
 
 > **Resolved in PR #10.** `EVP_RAND_get_params` → `RandAlg::params_strength() -> Result<u32, ErrorStack>`.
 
-## EVP PKEY — 2 gaps
+## EVP PKEY — 0 gaps
 
 > **Resolved in PR #19.** `EVP_PKEY_CTX_get_params` → `PkeyCtx::get_params()`, `EVP_PKEY_CTX_set_params` → `PkeyCtx::set_params()`, plus `PkeyCtx::security_bits()` convenience getter. Note: on OpenSSL 3.5, keygen contexts expose very few gettable params; `get_params` is most useful on sign/verify contexts.
 
-| Function | Notes |
-|----------|-------|
-| `EVP_PKEY_paramgen_init` | Initialise a context for parameter generation (e.g., DH/DSA domain parameters) |
-| `EVP_PKEY_paramgen` | Generate key parameters — prerequisite for DH/DSA key generation |
+> **Intentionally deferred:** `EVP_PKEY_paramgen_init` and `EVP_PKEY_paramgen` generate DH/DSA domain parameters — not keys. TLS 1.3 removed finite-field DHE; NIST FIPS 186-5 retired DSA for new key generation; ECDH/ECDSA and post-quantum algorithms have no domain parameters. No DH/DSA usage exists anywhere in the native-ossl codebase. Implementation would require a new `ParamgenCtx` typestate (high effort) for a feature with near-zero real-world need in a modern-algorithm crate. Add only if a concrete user request arrives.
 
 ## BIO — 0 gaps
 
@@ -57,17 +57,14 @@ is already done.
 | `X509_CRL_new` | Already in the CRL subsystem gap too; see X.509 CRL section |
 | `X509_CRL_new_ex` | As above with lib-ctx |
 
-## X.509 CRL — 4 gaps
+## X.509 CRL — 2 gaps
+
+> **`d2i_X509_CRL_bio` and `i2d_X509_CRL_bio` are already wrapped** as `X509Crl::from_der()` and `X509Crl::to_der()` on main — previous count was stale. `X509Crl` also has `from_pem`, `to_pem`, `issuer()`, `last_update()`, `next_update()`, `verify()`.
 
 | Function | Notes |
 |----------|-------|
-| `X509_CRL_new` | Construct a new CRL object in-memory |
-| `X509_CRL_new_ex` | As above, OSSL_LIB_CTX-aware |
-| `d2i_X509_CRL_bio` | Decode DER CRL from a BIO — already bound, natural pair to `i2d_X509_CRL_bio` |
-| `i2d_X509_CRL_bio` | Encode CRL to DER into a BIO |
-
-**Note:** `X509_CRL_new` and `X509_CRL_new_ex` appear in both the X.509 main and CRL subsystem
-counts due to overlapping grouping. They represent a single work item.
+| `X509_CRL_new` | Allocate an empty CRL object for building a CRL from scratch |
+| `X509_CRL_new_ex` | As above, OSSL_LIB_CTX-aware (for FIPS builds) |
 
 ## OCSP — 0 gaps
 
@@ -81,6 +78,51 @@ counts due to overlapping grouping. They represent a single work item.
 | Function | Notes |
 |----------|-------|
 | `PKCS12_new` | Allocate an empty PKCS#12 structure; `d2i_PKCS12_bio` is the more common entry point but this is needed for constructing PFX from scratch |
+
+## BIO — 2 gaps
+
+> **BIO read/write/chain gaps resolved in PR #12.** Two getters remain unbound:
+
+| Function | Notes |
+|----------|-------|
+| `BIO_pending` | Bytes available to read from a BIO now — essential for non-blocking I/O pump loops |
+| `BIO_wpending` | Bytes buffered in the write path — companion to `BIO_pending` |
+
+## EVP RAND — 1 gap
+
+> **`EVP_RAND_get_params` resolved in PR #10.** Setter still missing:
+
+| Function | Notes |
+|----------|-------|
+| `EVP_RAND_set_params` | Configure a DRBG after instantiation (reseed interval, additional input length, nonce); symmetric with the already-wrapped `get_params` |
+
+## OSSL_PARAM in-place setters — 5 gaps
+
+> **Builder and getters are well-covered.** The in-place mutation family is missing:
+
+| Function | Notes |
+|----------|-------|
+| `OSSL_PARAM_set_int` | Overwrite an int value in an existing param array element in-place |
+| `OSSL_PARAM_set_uint` | As above for unsigned int |
+| `OSSL_PARAM_set_size_t` | As above for size_t |
+| `OSSL_PARAM_get_long` | Getter for C `long` — the only missing member of the get family |
+| `OSSL_PARAM_modified` | Returns whether OpenSSL filled in a param after `get_params` — detect unpopulated entries |
+
+## EVP PKEY key I/O — 3 gaps
+
+> **PEM and basic DER I/O is wrapped.** LibCtx-aware loaders and legacy encoder are missing:
+
+| Function | Notes |
+|----------|-------|
+| `d2i_AutoPrivateKey_ex` | LibCtx-aware private key DER load with format auto-detection; FIPS-safe complement to `Pkey::from_der` |
+| `d2i_PUBKEY_ex` | LibCtx-aware SubjectPublicKeyInfo DER load |
+| `i2d_PrivateKey` | Encode private key to legacy raw-key DER (not PKCS#8); needed for interop with older protocols |
+
+## SSL — 1 gap
+
+| Function | Notes |
+|----------|-------|
+| `X509_VERIFY_PARAM_set_hostflags` | Set hostname verification flags (e.g. `X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS`); companion to the already-wrapped `set1_host` |
 
 ## ASN.1 / OBJ — 3 gaps
 
@@ -132,11 +174,29 @@ counts due to overlapping grouping. They represent a single work item.
 **New ergonomics layer — PR #14 (merged):**
 - `SslCtxBuilder<Server>` / `SslCtxBuilder<Client>` — typestate fluent builder
 
-**Remaining bound-but-unwrapped gaps:**
-- `EVP_PKEY_paramgen_init` + `EVP_PKEY_paramgen` — DH/DSA parameter generation (new `ParamgenCtx` type needed)
-- `X509_get_serialNumber` (mutable), `X509_get0_pubkey` (borrow) — stale from original report, may already be done (verify)
-- `X509_CRL_new`, `X509_CRL_new_ex`, `d2i_X509_CRL_bio`, `i2d_X509_CRL_bio` — CRL I/O
-- `PKCS12_new` — PKCS#12 builder
+**Stale entries resolved (confirmed on current main):**
+- `EVP_MD_CTX_get0_md` → already `DigestCtx::alg()` (PR #4)
+- `X509_get_serialNumber` (mutable) → already `X509::serial_number_bytes()` (PR #5)
+- `X509_get0_pubkey` (borrow) → already `X509::public_key_is_a()` / `public_key_bits()` (PR #5)
+- `d2i_X509_CRL_bio` / `i2d_X509_CRL_bio` → already `X509Crl::from_der()` / `to_der()` (main)
+
+**Remaining bound-but-unwrapped gaps (current):**
+- `EVP_MD_CTX_serialize` / `EVP_MD_CTX_deserialize` — digest checkpoint/fork (`ossl_v400`)
+- `OSSL_PARAM_set_int/uint/size_t`, `get_long`, `modified` — param in-place mutation
+- `BIO_pending`, `BIO_wpending` — BIO I/O availability checks
+- `EVP_RAND_set_params` — DRBG post-instantiation configuration
+- `d2i_AutoPrivateKey_ex`, `d2i_PUBKEY_ex`, `i2d_PrivateKey` — LibCtx-aware key I/O
+- `X509_CRL_new`, `X509_CRL_new_ex` — CRL from-scratch constructors
+- `PKCS12_new` — PKCS#12 bare constructor
+- `X509_VERIFY_PARAM_set_hostflags` — hostname check flag control
+
+**Not yet bound (require build.rs entry before wrapping):**
+- `X509_get_signature_info` — splits cert sig alg into mdnid + pknid + secbits
+- `EVP_PKEY_get_default_digest_name` — mandated hash detection for Ed25519/ML-DSA
+- `EVP_KDF_CTX_get_params` / `EVP_KDF_CTX_get_kdf_size` — KDF context param read-back
+
+**Intentionally deferred (not planned):**
+- `EVP_PKEY_paramgen_init` + `EVP_PKEY_paramgen` — DH/DSA domain parameter generation; TLS 1.3 dropped FFDHE, NIST FIPS 186-5 retired DSA, no DH/DSA use in codebase; add only on explicit user request
 
 ## Related pages
 

@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.4] — 2026-04-25
+
+### Added
+
+- CMS: `CMS_ContentInfo`, `CMS_SignerInfo`, `CMS_sign`, `CMS_verify`, `CMS_add1_signer`, `CMS_get0_type`, `CMS_get0_eContentType`, `CMS_get0_content`, `CMS_get0_SignerInfos`, `CMS_SignerInfo_get0_algs`, `CMS_get1_certs`, `CMS_get1_crls`, `d2i_CMS_ContentInfo`, `i2d_CMS_ContentInfo`
+- Decoder: `OSSL_DECODER_CTX_new_for_pkey`, `OSSL_DECODER_CTX_free`, `OSSL_DECODER_from_data`
+- `OSSL_LIB_CTX_load_config`
+- OID / ASN.1: `OBJ_txt2obj`, `OBJ_obj2txt`, `OBJ_cmp`, `OBJ_dup`, `ASN1_OBJECT_free`
+- X.509 extension: `X509_get_key_usage`, `X509V3_EXT_d2i`, `GENERAL_NAME_free`, `i2d_ASN1_TYPE`
+
 ## [0.1.3] — 2026-04-18
 
 ### Added

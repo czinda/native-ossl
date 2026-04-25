@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.4] — 2026-04-25
+
+### Added
+
+- `CmsContentInfo` — RFC 5652 CMS `SignedData` sign, verify, DER encode/decode; `CmsSignerInfo` for signer inspection; `CmsSignFlags` / `CmsVerifyFlags` bitflag newtypes
+- `LibCtx::load_config` — load an `openssl.cnf`-format file into an isolated library context; `LibCtx::load_pkcs11_provider` — convenience helper for PKCS#11 hardware token providers
+- `Pkey::<Private>::from_pkcs11_uri` — load a hardware-backed private key via a PKCS#11 URI using `OSSL_DECODER`
+- `Pkey::<Public>::dhx_params_from_der` / `ec_params_from_der` — decode RFC 3279 DHX and EC domain parameters via `OSSL_DECODER`
+- `KeyUsage` bitmask, `GeneralName` enum, and `X509::key_usage` / `extended_key_usage_oids` / `subject_alt_names` for structured X.509 extension decoding
+- `Oid` — arbitrary Object Identifier wrapper (`OBJ_txt2obj` / `OBJ_cmp`) for OIDs not registered in OpenSSL's NID table; `Clone` via `OBJ_dup`
+
 ## [0.1.3] — 2026-04-18
 
 ### Added

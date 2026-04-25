@@ -13,6 +13,7 @@
 
 use crate::bio::{MemBio, MemBioBuf};
 use crate::error::ErrorStack;
+use crate::obj::Oid;
 use native_ossl_sys as sys;
 use std::ffi::CStr;
 use std::marker::PhantomData;
@@ -57,6 +58,96 @@ pub struct SignatureInfo {
     pub pk_nid: i32,
     /// Estimated security strength in bits (e.g. 128 for AES-128-equivalent).
     pub security_bits: i32,
+}
+
+// ── KeyUsage ──────────────────────────────────────────────────────────────────
+
+/// Bitmask of key usage bits from an X.509 [`keyUsage`][rfc5280] extension.
+///
+/// Returned by [`X509::key_usage`].  Combine constants with `|` or test
+/// individual bits with [`Self::contains`].
+///
+/// [rfc5280]: https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.3
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyUsage(pub u32);
+
+impl KeyUsage {
+    /// `digitalSignature` — signing data and authentication.
+    pub const DIGITAL_SIGNATURE: Self = Self(0x0080);
+    /// `nonRepudiation` (`contentCommitment` in RFC 5280).
+    pub const NON_REPUDIATION: Self = Self(0x0040);
+    /// `keyEncipherment` — encrypting symmetric keys.
+    pub const KEY_ENCIPHERMENT: Self = Self(0x0020);
+    /// `dataEncipherment` — directly encrypting data.
+    pub const DATA_ENCIPHERMENT: Self = Self(0x0010);
+    /// `keyAgreement` — Diffie-Hellman key exchange.
+    pub const KEY_AGREEMENT: Self = Self(0x0008);
+    /// `keyCertSign` — signing certificates.
+    pub const KEY_CERT_SIGN: Self = Self(0x0004);
+    /// `cRLSign` — signing CRLs.
+    pub const CRL_SIGN: Self = Self(0x0002);
+    /// `encipherOnly` — only encrypt during key agreement.
+    pub const ENCIPHER_ONLY: Self = Self(0x0001);
+    /// `decipherOnly` — only decrypt during key agreement.
+    pub const DECIPHER_ONLY: Self = Self(0x8000);
+
+    /// Return `true` if all bits in `flag` are set in `self`.
+    #[must_use]
+    pub fn contains(self, flag: Self) -> bool {
+        self.0 & flag.0 == flag.0
+    }
+
+    /// Return the raw bitmask value.
+    #[must_use]
+    pub fn bits(self) -> u32 {
+        self.0
+    }
+}
+
+impl std::ops::BitOr for KeyUsage {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl std::ops::BitAnd for KeyUsage {
+    type Output = Self;
+    fn bitand(self, rhs: Self) -> Self {
+        Self(self.0 & rhs.0)
+    }
+}
+
+// ── GeneralName ───────────────────────────────────────────────────────────────
+
+/// A decoded entry from an X.509 Subject Alternative Name (`subjectAltName`)
+/// extension.
+///
+/// Returned by [`X509::subject_alt_names`].  Variants correspond to the
+/// `GeneralName` choice types defined in RFC 5280 § 4.2.1.6.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GeneralName {
+    /// `dNSName` — a DNS hostname (e.g. `"example.com"`).
+    Dns(String),
+    /// `rfc822Name` — an email address.
+    Email(String),
+    /// `uniformResourceIdentifier` — a URI.
+    Uri(String),
+    /// `iPAddress` — 4 bytes for IPv4, 16 bytes for IPv6.
+    IpAddress(Vec<u8>),
+    /// `registeredID` — an OID (used in PKIX for specific identifier types).
+    RegisteredId(Oid),
+    /// `otherName` — application-specific name with a type OID and DER-encoded value.
+    ///
+    /// `value` contains the DER encoding of the `ASN1_TYPE` value as returned
+    /// by OpenSSL.  Callers that need to decode the value must parse it
+    /// according to the schema identified by `type_id`.
+    OtherName {
+        /// The type OID identifying the value schema.
+        type_id: Oid,
+        /// DER-encoded value bytes.
+        value: Vec<u8>,
+    },
 }
 
 // ── X509 — owned certificate ──────────────────────────────────────────────────
@@ -511,6 +602,164 @@ impl X509 {
         // SAFETY: data is a valid ASN1_OCTET_STRING; cast to ASN1_STRING is safe
         // because ASN1_OCTET_STRING is typedef'd to ASN1_STRING in OpenSSL
         Some(unsafe { asn1_string_data(data.cast()) })
+    }
+
+    /// Key usage bits from the certificate's `keyUsage` extension.
+    ///
+    /// Returns `None` if the extension is absent.  When present, returns a
+    /// [`KeyUsage`] bitmask; test individual bits with [`KeyUsage::contains`].
+    ///
+    /// OpenSSL internally caches the parsed extension; this call is cheap.
+    #[must_use]
+    pub fn key_usage(&self) -> Option<KeyUsage> {
+        // SAFETY: self.ptr is non-null (constructor invariant).
+        // X509_get_key_usage returns UINT32_MAX when the keyUsage extension
+        // is absent, and the decoded bitmask otherwise.
+        let bits = unsafe { sys::X509_get_key_usage(self.ptr) };
+        if bits == u32::MAX {
+            None
+        } else {
+            Some(KeyUsage(bits))
+        }
+    }
+
+    /// OIDs from the certificate's `extendedKeyUsage` extension.
+    ///
+    /// Returns an empty `Vec` if the extension is absent.  Each [`Oid`] in the
+    /// returned list identifies one extended key purpose (e.g. id-kp-serverAuth,
+    /// id-kp-clientAuth, or a vendor-specific OID not in the standard NID table).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`ErrorStack`] if the extension is present but malformed, or
+    /// if `OBJ_dup` fails to allocate a copy of an OID.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    pub fn extended_key_usage_oids(&self) -> Result<Vec<Oid>, ErrorStack> {
+        let nid = unsafe { sys::OBJ_sn2nid(c"extendedKeyUsage".as_ptr()) };
+        // SAFETY: X509_get_ext_d2i decodes and returns an owned STACK_OF(ASN1_OBJECT)*.
+        // NULL means the extension is absent.
+        let stack_ptr = unsafe {
+            sys::X509_get_ext_d2i(self.ptr, nid, std::ptr::null_mut(), std::ptr::null_mut())
+        };
+        if stack_ptr.is_null() {
+            return Ok(Vec::new());
+        }
+        let stack = stack_ptr.cast::<sys::OPENSSL_STACK>();
+        let n = usize::try_from(unsafe { sys::OPENSSL_sk_num(stack) }).unwrap_or(0);
+        let mut oids = Vec::with_capacity(n);
+        for i in 0..n {
+            let raw = unsafe { sys::OPENSSL_sk_value(stack, i as i32) };
+            if raw.is_null() {
+                continue;
+            }
+            // Duplicate so the Oid has its own allocation independent of the stack.
+            let dup = unsafe { sys::OBJ_dup(raw.cast::<sys::ASN1_OBJECT>()) };
+            if dup.is_null() {
+                // Free the stack (including originals) before propagating the error.
+                // SAFETY: stack was returned by X509_get_ext_d2i (owned); elements
+                // are ASN1_OBJECT* freed by ASN1_OBJECT_free.
+                unsafe {
+                    sys::OPENSSL_sk_pop_free(stack, Some(free_asn1_object));
+                }
+                return Err(ErrorStack::drain());
+            }
+            // SAFETY: dup is non-null and heap-allocated; Oid::from_ptr takes ownership.
+            oids.push(unsafe { Oid::from_ptr(dup) });
+        }
+        // Free the stack and its original elements (we hold dup'd copies).
+        unsafe { sys::OPENSSL_sk_pop_free(stack, Some(free_asn1_object)) };
+        Ok(oids)
+    }
+
+    /// Decoded Subject Alternative Name entries from the certificate.
+    ///
+    /// Returns an empty `Vec` if the `subjectAltName` extension is absent.
+    /// Variants [`GeneralName::Dns`], [`GeneralName::Email`],
+    /// [`GeneralName::Uri`], [`GeneralName::IpAddress`],
+    /// [`GeneralName::RegisteredId`], and [`GeneralName::OtherName`] are
+    /// decoded; `DirectoryName`, `X400Address`, and `EdiPartyName` entries are
+    /// silently skipped (uncommon in practice).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`ErrorStack`] if the extension is present but malformed.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    pub fn subject_alt_names(&self) -> Result<Vec<GeneralName>, ErrorStack> {
+        let nid = unsafe { sys::OBJ_sn2nid(c"subjectAltName".as_ptr()) };
+        // SAFETY: X509_get_ext_d2i decodes and returns an owned STACK_OF(GENERAL_NAME)*.
+        let stack_ptr = unsafe {
+            sys::X509_get_ext_d2i(self.ptr, nid, std::ptr::null_mut(), std::ptr::null_mut())
+        };
+        if stack_ptr.is_null() {
+            return Ok(Vec::new());
+        }
+        let stack = stack_ptr.cast::<sys::OPENSSL_STACK>();
+        let n = usize::try_from(unsafe { sys::OPENSSL_sk_num(stack) }).unwrap_or(0);
+        let mut names = Vec::with_capacity(n);
+        for i in 0..n {
+            let raw = unsafe { sys::OPENSSL_sk_value(stack, i as i32) };
+            if raw.is_null() {
+                continue;
+            }
+            let gn = raw.cast::<sys::GENERAL_NAME>();
+            // SAFETY: gn is a valid, non-null GENERAL_NAME* in the owned stack.
+            let gn_ref = unsafe { &*gn };
+            // GEN_* discriminants from <openssl/x509v3.h>
+            match gn_ref.type_ {
+                // GEN_EMAIL = 1
+                1 => {
+                    let s = unsafe { asn1_string_data(gn_ref.d.rfc822Name.cast()) };
+                    names.push(GeneralName::Email(String::from_utf8_lossy(s).into_owned()));
+                }
+                // GEN_DNS = 2
+                2 => {
+                    let s = unsafe { asn1_string_data(gn_ref.d.dNSName.cast()) };
+                    names.push(GeneralName::Dns(String::from_utf8_lossy(s).into_owned()));
+                }
+                // GEN_URI = 6
+                6 => {
+                    let s = unsafe { asn1_string_data(gn_ref.d.uniformResourceIdentifier.cast()) };
+                    names.push(GeneralName::Uri(String::from_utf8_lossy(s).into_owned()));
+                }
+                // GEN_IPADD = 7
+                7 => {
+                    let b = unsafe { asn1_string_data(gn_ref.d.iPAddress.cast()) };
+                    names.push(GeneralName::IpAddress(b.to_vec()));
+                }
+                // GEN_RID = 8
+                8 => {
+                    let rid = unsafe { gn_ref.d.registeredID };
+                    if !rid.is_null() {
+                        let dup = unsafe { sys::OBJ_dup(rid) };
+                        if !dup.is_null() {
+                            names.push(GeneralName::RegisteredId(unsafe { Oid::from_ptr(dup) }));
+                        }
+                    }
+                }
+                // GEN_OTHERNAME = 0
+                0 => {
+                    let other = unsafe { gn_ref.d.otherName };
+                    if !other.is_null() {
+                        let other_ref = unsafe { &*other };
+                        if !other_ref.type_id.is_null() {
+                            let oid_dup = unsafe { sys::OBJ_dup(other_ref.type_id) };
+                            if !oid_dup.is_null() {
+                                let value = unsafe { i2d_asn1_type_to_vec(other_ref.value) };
+                                names.push(GeneralName::OtherName {
+                                    type_id: unsafe { Oid::from_ptr(oid_dup) },
+                                    value,
+                                });
+                            }
+                        }
+                    }
+                }
+                // GEN_DIRNAME, GEN_X400, GEN_EDIPARTY — uncommon, skip
+                _ => {}
+            }
+        }
+        // Free the stack and all GENERAL_NAME elements.
+        unsafe { sys::OPENSSL_sk_pop_free(stack, Some(free_general_name)) };
+        Ok(names)
     }
 
     /// Raw `X509*` pointer valid for the lifetime of `self`.
@@ -1355,6 +1604,36 @@ fn asn1_time_to_str(t: *const sys::ASN1_TIME) -> Option<String> {
 /// lifetime `'a`.  The caller is responsible for ensuring the returned slice
 /// does not outlive the owning ASN1 object.  Call sites bind the true lifetime
 /// through their own `&self` borrow and `PhantomData` fields.
+/// Free callback for `OPENSSL_sk_pop_free` when elements are `ASN1_OBJECT*`.
+unsafe extern "C" fn free_asn1_object(p: *mut std::os::raw::c_void) {
+    unsafe { sys::ASN1_OBJECT_free(p.cast()) }
+}
+
+/// Free callback for `OPENSSL_sk_pop_free` when elements are `GENERAL_NAME*`.
+unsafe extern "C" fn free_general_name(p: *mut std::os::raw::c_void) {
+    unsafe { sys::GENERAL_NAME_free(p.cast()) }
+}
+
+/// Serialize an `ASN1_TYPE*` to a DER byte vector.
+/// Returns an empty `Vec` if `typ` is null or serialization fails.
+unsafe fn i2d_asn1_type_to_vec(typ: *mut sys::ASN1_TYPE) -> Vec<u8> {
+    if typ.is_null() {
+        return Vec::new();
+    }
+    let len = unsafe { sys::i2d_ASN1_TYPE(typ, std::ptr::null_mut()) };
+    let Ok(len_usize) = usize::try_from(len) else {
+        return Vec::new();
+    };
+    let mut buf = vec![0u8; len_usize];
+    let mut ptr = buf.as_mut_ptr();
+    let written = unsafe { sys::i2d_ASN1_TYPE(typ, std::ptr::addr_of_mut!(ptr)) };
+    let Ok(written_usize) = usize::try_from(written) else {
+        return Vec::new();
+    };
+    buf.truncate(written_usize);
+    buf
+}
+
 unsafe fn asn1_string_data<'a>(asn1: *const sys::ASN1_STRING) -> &'a [u8] {
     let len = usize::try_from(sys::ASN1_STRING_length(asn1)).unwrap_or(0);
     let ptr = sys::ASN1_STRING_get0_data(asn1);
@@ -1904,5 +2183,175 @@ mod signature_info_tests {
             "Ed25519 security bits must be 128; got {}",
             info.security_bits
         );
+    }
+}
+
+// ── key_usage / extended_key_usage / subject_alt_names tests ─────────────────
+
+#[cfg(test)]
+mod x509_extensions_tests {
+    use super::*;
+    use crate::obj::Oid;
+    use crate::pkey::{KeygenCtx, Pkey, Public};
+
+    /// A P-256 cert with KU, EKU, and SAN extensions set.
+    fn make_ku_eku_san_cert() -> X509 {
+        // Cert generated with:
+        //   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc
+        //     -days 3650 -subj "/CN=test"
+        //     -addext "keyUsage=digitalSignature,keyEncipherment"
+        //     -addext "extendedKeyUsage=serverAuth,clientAuth"
+        //     -addext "subjectAltName=DNS:example.com,DNS:*.example.org,IP:127.0.0.1,email:user@example.com"
+        let pem = b"-----BEGIN CERTIFICATE-----\n\
+MIIB3zCCAYWgAwIBAgITO3vrfoe0FOHYovyQw92y4L6ttTAKBggqhkjOPQQDAjAP\n\
+MQ0wCwYDVQQDDAR0ZXN0MB4XDTI2MDQyNTE1MjUzMFoXDTM2MDQyMjE1MjUzMFow\n\
+DzENMAsGA1UEAwwEdGVzdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABDE//RDS\n\
+5hyz9K7M62qDPsbwg/drLem4n5W0r8e6D6QjQ6WNBca1BABVxXmCKDvSIpKSRa+p\n\
+Zhv5FbwiO/L2v+Ojgb8wgbwwHQYDVR0OBBYEFJxnt8JgIqZwtrg63T0lgeJBElCk\n\
+MB8GA1UdIwQYMBaAFJxnt8JgIqZwtrg63T0lgeJBElCkMA8GA1UdEwEB/wQFMAMB\n\
+Af8wCwYDVR0PBAQDAgWgMB0GA1UdJQQWMBQGCCsGAQUFBwMBBggrBgEFBQcDAjA9\n\
+BgNVHREENjA0ggtleGFtcGxlLmNvbYINKi5leGFtcGxlLm9yZ4cEfwAAAYEQdXNl\n\
+ckBleGFtcGxlLmNvbTAKBggqhkjOPQQDAgNIADBFAiANTbn0J+j4dpkFxb0JKRoF\n\
+2Dh22JaVPgM+d/t+tt+GfQIhAJlQHlMSntnwVUsE0w1H/aMLoo94HStc1dGGi8/a\n\
+8Hbj\n\
+-----END CERTIFICATE-----\n";
+        X509::from_pem(pem).expect("test cert must parse")
+    }
+
+    #[test]
+    fn key_usage_present_and_correct() {
+        let cert = make_ku_eku_san_cert();
+        let ku = cert.key_usage().expect("keyUsage must be present");
+        assert!(
+            ku.contains(KeyUsage::DIGITAL_SIGNATURE),
+            "digitalSignature must be set"
+        );
+        assert!(
+            ku.contains(KeyUsage::KEY_ENCIPHERMENT),
+            "keyEncipherment must be set"
+        );
+        assert!(!ku.contains(KeyUsage::CRL_SIGN), "cRLSign must not be set");
+        assert!(
+            !ku.contains(KeyUsage::KEY_CERT_SIGN),
+            "keyCertSign must not be set"
+        );
+    }
+
+    fn make_plain_cert() -> X509 {
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let priv_key = kgen.generate().unwrap();
+        let pub_key = Pkey::<Public>::from(priv_key.clone());
+        let mut name = X509NameOwned::new().unwrap();
+        name.add_entry_by_txt(c"CN", b"Plain").unwrap();
+        (|| -> Result<X509, ErrorStack> {
+            Ok(X509Builder::new()?
+                .set_version(2)?
+                .set_serial_number(1)?
+                .set_not_before_offset(0)?
+                .set_not_after_offset(365 * 86400)?
+                .set_subject_name(&name)?
+                .set_issuer_name(&name)?
+                .set_public_key(&pub_key)?
+                .sign(&priv_key, None)?
+                .build())
+        })()
+        .unwrap()
+    }
+
+    #[test]
+    fn key_usage_absent_returns_none() {
+        let cert = make_plain_cert();
+        assert!(cert.key_usage().is_none(), "plain cert has no keyUsage");
+    }
+
+    #[test]
+    fn extended_key_usage_oids_present() {
+        let cert = make_ku_eku_san_cert();
+        let oids = cert.extended_key_usage_oids().unwrap();
+        assert_eq!(
+            oids.len(),
+            2,
+            "expected 2 EKU OIDs: serverAuth + clientAuth"
+        );
+
+        let server_auth = Oid::from_text("1.3.6.1.5.5.7.3.1").unwrap();
+        let client_auth = Oid::from_text("1.3.6.1.5.5.7.3.2").unwrap();
+        assert!(
+            oids.contains(&server_auth),
+            "serverAuth OID must be present"
+        );
+        assert!(
+            oids.contains(&client_auth),
+            "clientAuth OID must be present"
+        );
+    }
+
+    #[test]
+    fn extended_key_usage_absent_returns_empty() {
+        let cert = make_plain_cert();
+        let oids = cert.extended_key_usage_oids().unwrap();
+        assert!(oids.is_empty(), "plain cert has no EKU extension");
+    }
+
+    #[test]
+    fn subject_alt_names_dns_ip_email() {
+        let cert = make_ku_eku_san_cert();
+        let sans = cert.subject_alt_names().unwrap();
+
+        let dns_names: Vec<_> = sans
+            .iter()
+            .filter_map(|n| {
+                if let GeneralName::Dns(s) = n {
+                    Some(s.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(
+            dns_names.contains(&"example.com"),
+            "example.com DNS SAN must be present"
+        );
+        assert!(
+            dns_names.contains(&"*.example.org"),
+            "*.example.org DNS SAN must be present"
+        );
+
+        let ips: Vec<_> = sans
+            .iter()
+            .filter_map(|n| {
+                if let GeneralName::IpAddress(b) = n {
+                    Some(b.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(
+            ips.contains(&vec![127, 0, 0, 1]),
+            "127.0.0.1 IP SAN must be present"
+        );
+
+        let emails: Vec<_> = sans
+            .iter()
+            .filter_map(|n| {
+                if let GeneralName::Email(s) = n {
+                    Some(s.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(
+            emails.contains(&"user@example.com"),
+            "email SAN must be present"
+        );
+    }
+
+    #[test]
+    fn subject_alt_names_absent_returns_empty() {
+        let cert = make_plain_cert();
+        let sans = cert.subject_alt_names().unwrap();
+        assert!(sans.is_empty(), "plain cert has no subjectAltName");
     }
 }

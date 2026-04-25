@@ -2,7 +2,8 @@
 
 `native-ossl` is an idiomatic Rust wrapper around the OpenSSL 3.x C library. It exposes
 the full `EVP_*` cryptographic API — hashing, symmetric encryption, MAC, asymmetric keys,
-key derivation, randomness, X.509, and TLS — through safe, zero-copy Rust types.
+key derivation, randomness, X.509, CMS signed messages, and TLS — through safe, zero-copy
+Rust types.
 
 ## What it provides
 
@@ -12,9 +13,14 @@ key derivation, randomness, X.509, and TLS — through safe, zero-copy Rust type
 - **Asymmetric keys** — RSA, ECDSA, Ed25519, X25519, ML-KEM, ML-DSA via `Pkey<T>`
 - **Key derivation** — HKDF, PBKDF2, scrypt via typed builders; raw `KdfCtx` for anything else
 - **Randomness** — `Rand::fill` for simple use; `RandCtx` for seeded DRBG hierarchies
-- **X.509** — certificate parsing, building, and self-signing via `X509` and `X509Builder`
+- **Object identifiers** — arbitrary OID comparison and lookup via `Oid` (works for
+  OIDs not registered in OpenSSL's NID table)
+- **X.509** — certificate parsing, building, and self-signing via `X509` and `X509Builder`;
+  key usage, extended key usage, and subject alternative name decoding
+- **CMS / SignedData** — RFC 5652 sign and verify via `CmsContentInfo`; PKCS#11 and
+  PKINIT eContentType support
 - **TLS** — full TLS 1.2 / 1.3 client and server via `SslCtx` and `Ssl`
-- **Library contexts** — FIPS-provider isolation via `LibCtx`
+- **Library contexts** — FIPS-provider isolation and PKCS#11 hardware token support via `LibCtx`
 
 ## What it does not do
 

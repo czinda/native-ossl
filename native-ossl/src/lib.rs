@@ -7,6 +7,7 @@ pub mod fips;
 pub mod kdf;
 pub mod lib_ctx;
 pub mod mac;
+pub mod obj;
 pub mod ocsp;
 pub mod params;
 pub mod pkcs12;

@@ -17,6 +17,7 @@
 - [Asymmetric Keys](guide/pkey.md)
 - [Key Derivation](guide/kdf.md)
 - [Random Numbers](guide/rand.md)
+- [Object Identifiers](guide/obj.md)
 - [X.509 Certificates](guide/x509.md)
 - [PKCS#12](guide/pkcs12.md)
 - [OCSP](guide/ocsp.md)

@@ -30,6 +30,18 @@ pub struct Oid {
 unsafe impl Send for Oid {}
 unsafe impl Sync for Oid {}
 
+impl Clone for Oid {
+    fn clone(&self) -> Self {
+        // SAFETY: self.ptr is a valid, non-null ASN1_OBJECT*; OBJ_dup allocates
+        // a new copy on the heap and returns it (or NULL on OOM, which would
+        // cause a panic in the unwrap — acceptable since this matches Rust's
+        // global allocator contract).
+        let dup = unsafe { sys::OBJ_dup(self.ptr) };
+        assert!(!dup.is_null(), "OBJ_dup: allocation failed");
+        Oid { ptr: dup }
+    }
+}
+
 impl Drop for Oid {
     fn drop(&mut self) {
         // SAFETY: ptr is a valid, non-null, owned ASN1_OBJECT* allocated by
@@ -39,6 +51,17 @@ impl Drop for Oid {
 }
 
 impl Oid {
+    /// Wrap a raw, owned `ASN1_OBJECT*`.
+    ///
+    /// # Safety
+    ///
+    /// `ptr` must be a valid, non-null `ASN1_OBJECT*` allocated on the heap
+    /// (e.g. by `OBJ_dup` or `OBJ_txt2obj` with copy=1).  Ownership is
+    /// transferred to the returned `Oid`; the caller must not free `ptr`.
+    pub(crate) unsafe fn from_ptr(ptr: *mut sys::ASN1_OBJECT) -> Self {
+        Oid { ptr }
+    }
+
     /// Construct from a dotted decimal OID string (`"1.3.6.1.5.2.3.5"`) or a
     /// registered short name (`"sha256"`).
     ///

@@ -605,6 +605,54 @@ impl Pkey<Public> {
         }
         Ok(bio.into_vec())
     }
+
+    /// Decode RFC 3279 `DHDomainParameters` DER (OID 1.2.840.10046.2.1).
+    ///
+    /// Used for PKINIT DH group negotiation: the KDC advertises domain
+    /// parameters as a bare DER blob whose outer OID is `dhpublicnumber`.
+    /// `SubjectPublicKeyInfo` DER (from [`from_der`](Self::from_der)) does not
+    /// handle this format; this method uses `OSSL_DECODER` instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `data` is not a valid DER-encoded `DHDomainParameters`,
+    /// or if the DHX algorithm is not available in the default library context.
+    pub fn dhx_params_from_der(data: &[u8]) -> Result<Self, ErrorStack> {
+        decoder_pkey_from_der(data, c"DHX", std::ptr::null_mut())
+    }
+
+    /// Decode RFC 3279 `DHDomainParameters` DER using an explicit library context.
+    ///
+    /// Like [`dhx_params_from_der`](Self::dhx_params_from_der) but binds the
+    /// internal algorithm fetch to `ctx`'s provider set.
+    ///
+    /// # Errors
+    pub fn dhx_params_from_der_in(
+        ctx: &Arc<crate::lib_ctx::LibCtx>,
+        data: &[u8],
+    ) -> Result<Self, ErrorStack> {
+        decoder_pkey_from_der(data, c"DHX", ctx.as_ptr())
+    }
+
+    /// Decode standalone EC domain parameters DER (without a public key).
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `data` is not valid EC domain parameter DER, or if the
+    /// EC algorithm is not available in the default library context.
+    pub fn ec_params_from_der(data: &[u8]) -> Result<Self, ErrorStack> {
+        decoder_pkey_from_der(data, c"EC", std::ptr::null_mut())
+    }
+
+    /// Decode standalone EC domain parameters DER using an explicit library context.
+    ///
+    /// # Errors
+    pub fn ec_params_from_der_in(
+        ctx: &Arc<crate::lib_ctx::LibCtx>,
+        data: &[u8],
+    ) -> Result<Self, ErrorStack> {
+        decoder_pkey_from_der(data, c"EC", ctx.as_ptr())
+    }
 }
 
 // Upcast: every `Pkey<Private>` can be viewed as `Pkey<Public>`.
@@ -630,6 +678,55 @@ impl From<Pkey<Private>> for Pkey<Public> {
 // breaks EC keys (the curve group is a domain parameter, not a public-key param).
 const PKEY_PUBLIC_KEY: i32 = 0x86;
 const PKEY_KEYPAIR: i32 = 0x87;
+
+// OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS = 0x04 (from <openssl/keymgmt.h>)
+const SELECT_DOMAIN_PARAMETERS: i32 = 0x04;
+
+/// Decode DER-encoded key material of the given `keytype` using `OSSL_DECODER`.
+///
+/// `libctx` may be null (to use the global default context).
+fn decoder_pkey_from_der(
+    data: &[u8],
+    keytype: &std::ffi::CStr,
+    libctx: *mut sys::OSSL_LIB_CTX,
+) -> Result<Pkey<Public>, ErrorStack> {
+    let mut pkey: *mut sys::EVP_PKEY = std::ptr::null_mut();
+    // SAFETY: All pointers are either null (valid sentinel) or valid for the
+    // duration of the call. `input_struct` and `propquery` are null to let
+    // OpenSSL pick defaults.
+    let dctx = unsafe {
+        sys::OSSL_DECODER_CTX_new_for_pkey(
+            std::ptr::addr_of_mut!(pkey),
+            c"DER".as_ptr(),
+            std::ptr::null(), // input_struct: any
+            keytype.as_ptr(),
+            SELECT_DOMAIN_PARAMETERS,
+            libctx,
+            std::ptr::null(), // propquery: default
+        )
+    };
+    if dctx.is_null() {
+        return Err(ErrorStack::drain());
+    }
+    let mut ptr = data.as_ptr();
+    let mut len = data.len();
+    // SAFETY: `ptr` points into `data` which lives for the entire call.
+    // `OSSL_DECODER_from_data` advances `ptr` and decrements `len` in place;
+    // neither write escapes this scope.
+    let rc = unsafe {
+        sys::OSSL_DECODER_from_data(
+            dctx,
+            std::ptr::addr_of_mut!(ptr),
+            std::ptr::addr_of_mut!(len),
+        )
+    };
+    unsafe { sys::OSSL_DECODER_CTX_free(dctx) };
+    if rc != 1 || pkey.is_null() {
+        return Err(ErrorStack::drain());
+    }
+    // SAFETY: `pkey` is freshly allocated by OpenSSL; we take sole ownership.
+    Ok(unsafe { Pkey::from_ptr(pkey) })
+}
 
 /// Shared implementation for `EVP_PKEY_fromdata`.
 fn pkey_fromdata(

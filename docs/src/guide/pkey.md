@@ -931,3 +931,24 @@ assert_eq!(shared, result.shared_secret);
   (typically `"SHA256"`) which can be fetched via `DigestAlg::fetch` and passed to
   `Signer::new` or `DigestSignInit_ex`.  Check this value before deciding whether
   to supply a digest to `DigestSign` — supplying a digest to Ed25519 is an error.
+
+## Domain parameter decoding (DHX / EC)
+
+`Pkey<Public>::from_der` decodes `SubjectPublicKeyInfo` DER.  For bare RFC 3279
+`DHDomainParameters` (OID `1.2.840.10046.2.1`, used in PKINIT DH group negotiation)
+or standalone EC domain parameter blobs, use the decoder helpers instead:
+
+```rust
+// DHX (PKINIT DH group)
+let params: Pkey<Public> = Pkey::dhx_params_from_der(&dhx_der)?;
+
+// EC domain parameters (curve only, no public key point)
+let params: Pkey<Public> = Pkey::ec_params_from_der(&ec_params_der)?;
+
+// With an explicit library context:
+let params = Pkey::dhx_params_from_der_in(&ctx, &dhx_der)?;
+let params = Pkey::ec_params_from_der_in(&ctx, &ec_params_der)?;
+```
+
+These use `OSSL_DECODER` internally, which dispatches by key type and selects only
+domain parameters (`OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS`).

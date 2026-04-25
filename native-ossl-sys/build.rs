@@ -176,6 +176,7 @@ fn allow_bio_libctx_syms(mut b: bindgen::Builder) -> bindgen::Builder {
     for sym in [
         "OSSL_LIB_CTX_new",
         "OSSL_LIB_CTX_free",
+        "OSSL_LIB_CTX_load_config",
         "OSSL_PROVIDER_load",
         "OSSL_PROVIDER_unload",
         "OSSL_PROVIDER_available",

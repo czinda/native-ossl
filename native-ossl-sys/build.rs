@@ -411,6 +411,43 @@ fn allow_obj_syms(mut b: bindgen::Builder) -> bindgen::Builder {
     b.allowlist_type("ASN1_OBJECT")
 }
 
+fn allow_cms_syms(mut b: bindgen::Builder) -> bindgen::Builder {
+    for sym in [
+        // Lifecycle
+        "CMS_ContentInfo_new",
+        "CMS_ContentInfo_new_ex",
+        "CMS_ContentInfo_free",
+        // DER encode / decode
+        "d2i_CMS_ContentInfo",
+        "i2d_CMS_ContentInfo",
+        "d2i_CMS_bio",
+        "i2d_CMS_bio",
+        // Sign / verify
+        "CMS_sign",
+        "CMS_sign_ex",
+        "CMS_verify",
+        "CMS_add1_signer",
+        // Content accessors
+        "CMS_get0_type",
+        "CMS_get0_eContentType",
+        "CMS_get0_content",
+        "CMS_is_detached",
+        // SignerInfo stack
+        "CMS_get0_SignerInfos",
+        "CMS_SignerInfo_get0_algs",
+        "CMS_set1_signers_certs",
+        // Certificate / CRL embedding
+        "CMS_add0_cert",
+        "CMS_add1_cert",
+        "CMS_get1_certs",
+        "CMS_get1_crls",
+    ] {
+        b = b.allowlist_function(sym);
+    }
+    b.allowlist_type("CMS_ContentInfo")
+        .allowlist_type("CMS_SignerInfo")
+}
+
 fn allow_decoder_syms(mut b: bindgen::Builder) -> bindgen::Builder {
     for sym in [
         "OSSL_DECODER_CTX_new_for_pkey",
@@ -1078,7 +1115,8 @@ fn main() {
           #include <openssl/pkcs12.h>\n\
           #include <openssl/ocsp.h>\n\
           #include <openssl/stack.h>\n\
-          #include <openssl/decoder.h>\n",
+          #include <openssl/decoder.h>\n\
+          #include <openssl/cms.h>\n",
     );
 
     let mut builder = bindgen::Builder::default()
@@ -1100,6 +1138,7 @@ fn main() {
     builder = allow_pkey_syms(builder);
     builder = allow_bignum_syms(builder);
     builder = allow_obj_syms(builder);
+    builder = allow_cms_syms(builder);
     builder = allow_decoder_syms(builder);
     builder = allow_signature_syms(builder);
     builder = allow_kdf_syms(builder);

@@ -411,6 +411,17 @@ fn allow_obj_syms(mut b: bindgen::Builder) -> bindgen::Builder {
     b.allowlist_type("ASN1_OBJECT")
 }
 
+fn allow_decoder_syms(mut b: bindgen::Builder) -> bindgen::Builder {
+    for sym in [
+        "OSSL_DECODER_CTX_new_for_pkey",
+        "OSSL_DECODER_CTX_free",
+        "OSSL_DECODER_from_data",
+    ] {
+        b = b.allowlist_function(sym);
+    }
+    b.allowlist_type("OSSL_DECODER_CTX")
+}
+
 fn allow_signature_syms(mut b: bindgen::Builder) -> bindgen::Builder {
     for sym in [
         "EVP_SIGNATURE_fetch",
@@ -1066,7 +1077,8 @@ fn main() {
           #include <openssl/provider.h>\n\
           #include <openssl/pkcs12.h>\n\
           #include <openssl/ocsp.h>\n\
-          #include <openssl/stack.h>\n",
+          #include <openssl/stack.h>\n\
+          #include <openssl/decoder.h>\n",
     );
 
     let mut builder = bindgen::Builder::default()
@@ -1088,6 +1100,7 @@ fn main() {
     builder = allow_pkey_syms(builder);
     builder = allow_bignum_syms(builder);
     builder = allow_obj_syms(builder);
+    builder = allow_decoder_syms(builder);
     builder = allow_signature_syms(builder);
     builder = allow_kdf_syms(builder);
     builder = allow_x509_syms(builder);

@@ -402,6 +402,7 @@ fn allow_obj_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "OBJ_txt2obj",
         "OBJ_obj2txt",
         "OBJ_cmp",
+        "OBJ_dup",
         "ASN1_OBJECT_free",
     ] {
         b = b.allowlist_function(sym);
@@ -480,6 +481,10 @@ fn allow_x509_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "ASN1_INTEGER_free",
         "ASN1_INTEGER_set_int64",
         "X509_get_signature_info",
+        "X509_get_key_usage",
+        "X509_get_extended_key_usage",
+        "GENERAL_NAME_free",
+        "i2d_ASN1_TYPE",
     ] {
         b = b.allowlist_item(sym);
     }
@@ -493,6 +498,8 @@ fn allow_x509_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         .allowlist_type("GENERAL_NAMES")
         .allowlist_type("ASN1_STRING")
         .allowlist_type("ASN1_OCTET_STRING")
+        .allowlist_type("ASN1_TYPE")
+        .allowlist_type("OTHERNAME")
 }
 
 fn allow_ssl_syms(mut b: bindgen::Builder) -> bindgen::Builder {

@@ -13,6 +13,10 @@
 
 use crate::error::ErrorStack;
 use native_ossl_sys as sys;
+use std::ffi::CString;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static PKCS11_CFG_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 // ── LibCtx ────────────────────────────────────────────────────────────────────
 
@@ -69,6 +73,71 @@ impl LibCtx {
     #[must_use]
     pub fn as_ptr(&self) -> *mut sys::OSSL_LIB_CTX {
         self.ptr
+    }
+
+    /// Load an `openssl.cnf`-format configuration file into this context.
+    ///
+    /// Providers and algorithm configuration declared in the file are activated
+    /// within this context only — the global default context is not affected.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `path` contains a null byte, the file cannot be read,
+    /// or the configuration is syntactically invalid.
+    pub fn load_config(&self, path: &std::path::Path) -> Result<(), ErrorStack> {
+        let path_str = path.to_str().ok_or_else(ErrorStack::drain)?;
+        let path_cs = CString::new(path_str).map_err(|_| ErrorStack::drain())?;
+        // SAFETY: self.ptr is valid for the duration of this call;
+        // path_cs is NUL-terminated and lives through the FFI boundary.
+        let rc = unsafe { sys::OSSL_LIB_CTX_load_config(self.ptr, path_cs.as_ptr()) };
+        if rc == 1 {
+            Ok(())
+        } else {
+            Err(ErrorStack::drain())
+        }
+    }
+
+    /// Load and activate the `pkcs11` provider, pointing it at `module`.
+    ///
+    /// Writes a minimal `openssl.cnf` snippet to a temporary file, calls
+    /// [`load_config`](Self::load_config) on it, then loads the `pkcs11`
+    /// provider into this context.  The temporary file is deleted before this
+    /// function returns.
+    ///
+    /// The returned [`Provider`] keeps the provider active until dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `module` cannot be represented as a valid path string,
+    /// if the temporary file cannot be written, or if the provider fails to load.
+    pub fn load_pkcs11_provider(&self, module: &std::path::Path) -> Result<Provider, ErrorStack> {
+        let module_str = module.to_str().ok_or_else(ErrorStack::drain)?;
+        let config = format!(
+            "openssl_conf = openssl_init\n\
+             [openssl_init]\n\
+             providers = provider_sect\n\
+             [provider_sect]\n\
+             pkcs11 = pkcs11_sect\n\
+             default = default_sect\n\
+             [pkcs11_sect]\n\
+             module = pkcs11-provider.so\n\
+             pkcs11-module-path = {module_str}\n\
+             activate = 1\n\
+             [default_sect]\n\
+             activate = 1\n"
+        );
+        // Write config to a uniquely-named temp file, load it, then remove it.
+        // Using process ID + a counter ensures uniqueness in concurrent tests.
+        let seq = PKCS11_CFG_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = std::env::temp_dir().join(format!(
+            "native-ossl-pkcs11-{}-{seq}.cnf",
+            std::process::id()
+        ));
+        std::fs::write(&tmp_path, config.as_bytes()).map_err(|_| ErrorStack::drain())?;
+        let result = self.load_config(&tmp_path);
+        let _ = std::fs::remove_file(&tmp_path);
+        result?;
+        self.load_provider(c"pkcs11")
     }
 
     /// Wrap a raw `OSSL_LIB_CTX*` that is owned and managed externally.

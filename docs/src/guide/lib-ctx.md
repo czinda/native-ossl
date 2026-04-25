@@ -95,3 +95,40 @@ let alg = DigestAlg::fetch(c"SHA2-256", Some(c"fips=yes"))?;
 
 `LibCtx` is `Send + Sync`. All algorithm fetch operations are internally thread-safe;
 you may call `fetch_in` from multiple threads simultaneously on the same `Arc<LibCtx>`.
+
+## Loading configuration files
+
+`LibCtx::load_config` reads an `openssl.cnf`-format file and activates any providers
+it declares — without touching the global default context:
+
+```rust
+let ctx = Arc::new(LibCtx::new()?);
+ctx.load_config(Path::new("/etc/myapp/openssl.cnf"))?;
+let _prov = ctx.load_provider(c"myprovider")?;
+```
+
+## PKCS#11 hardware token support
+
+`LibCtx::load_pkcs11_provider` writes a minimal `openssl.cnf` snippet to a temporary
+file, loads it via `load_config`, and activates the `pkcs11` provider.  The temporary
+file is deleted before the call returns.
+
+```rust
+use std::path::Path;
+
+// Activate pkcs11 provider pointing at the SoftHSM2 PKCS#11 library.
+let ctx = Arc::new(LibCtx::new()?);
+let _pkcs11 = ctx.load_pkcs11_provider(
+    Path::new("/usr/lib64/softhsm/libsofthsm2.so"),
+)?;
+
+// Now load a private key from the token by URI.
+let key = Pkey::<Private>::from_pkcs11_uri(
+    &ctx,
+    "pkcs11:token=mytoken;object=mykey;type=private",
+)?;
+```
+
+The `pkcs11` provider (`pkcs11-provider.so`) must be installed separately; it is not
+bundled with OpenSSL.  The PKCS#11 library (`.so` argument) is the underlying hardware
+or software token driver.

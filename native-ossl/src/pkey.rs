@@ -492,6 +492,60 @@ impl Pkey<Private> {
         }
         Ok(bio.into_vec())
     }
+
+    /// Load a private key identified by a PKCS#11 URI
+    /// (e.g. `pkcs11:token=mytoken;object=mykey;type=private`).
+    ///
+    /// The `pkcs11` provider must already be loaded into `ctx` before calling
+    /// this function — typically via
+    /// [`LibCtx::load_pkcs11_provider`](crate::lib_ctx::LibCtx::load_pkcs11_provider).
+    ///
+    /// Internally, `OSSL_DECODER` dispatches the URI to the pkcs11 provider
+    /// which returns a live `EVP_PKEY*` backed by the hardware token.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the URI is syntactically invalid, the pkcs11 provider is
+    /// not loaded, or the token / object cannot be found.
+    pub fn from_pkcs11_uri(
+        ctx: &Arc<crate::lib_ctx::LibCtx>,
+        uri: &str,
+    ) -> Result<Self, ErrorStack> {
+        let uri_cs = std::ffi::CString::new(uri).map_err(|_| ErrorStack::drain())?;
+        let uri_bytes = uri_cs.to_bytes();
+        let mut pkey: *mut sys::EVP_PKEY = std::ptr::null_mut();
+        // Use OSSL_DECODER with keytype=NULL so the pkcs11 provider can resolve
+        // the algorithm from the token object.
+        // SAFETY: pointers are either null sentinels or valid for the call duration.
+        let dctx = unsafe {
+            sys::OSSL_DECODER_CTX_new_for_pkey(
+                std::ptr::addr_of_mut!(pkey),
+                c"PEM".as_ptr(),  // pkcs11 URIs are presented as PEM-style text
+                std::ptr::null(), // input_struct: any
+                std::ptr::null(), // keytype: let provider decide
+                SELECT_DOMAIN_PARAMETERS | 0x01 | 0x02, // KEYPAIR selection
+                ctx.as_ptr(),
+                std::ptr::null(), // propquery: default
+            )
+        };
+        if dctx.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        let mut ptr = uri_bytes.as_ptr();
+        let mut len = uri_bytes.len();
+        let rc = unsafe {
+            sys::OSSL_DECODER_from_data(
+                dctx,
+                std::ptr::addr_of_mut!(ptr),
+                std::ptr::addr_of_mut!(len),
+            )
+        };
+        unsafe { sys::OSSL_DECODER_CTX_free(dctx) };
+        if rc != 1 || pkey.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        Ok(unsafe { Pkey::from_ptr(pkey) })
+    }
 }
 
 // ── PEM loading — public key ──────────────────────────────────────────────────

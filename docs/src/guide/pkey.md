@@ -952,3 +952,20 @@ let params = Pkey::ec_params_from_der_in(&ctx, &ec_params_der)?;
 
 These use `OSSL_DECODER` internally, which dispatches by key type and selects only
 domain parameters (`OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS`).
+
+## PKCS#11 private key loading
+
+Once the `pkcs11` provider is loaded into a `LibCtx` (see the [Library Contexts guide](lib-ctx.md)),
+private keys on a hardware token are identified by PKCS#11 URIs:
+
+```rust
+let key = Pkey::<Private>::from_pkcs11_uri(
+    &ctx,
+    "pkcs11:token=mytoken;object=signing-key;type=private",
+)?;
+```
+
+The URI format follows RFC 7512. `from_pkcs11_uri` uses `OSSL_DECODER` to dispatch
+the URI string to the pkcs11 provider, which returns a live `EVP_PKEY*` backed by
+the hardware token. The key never leaves the token — all crypto operations go through
+the PKCS#11 interface.

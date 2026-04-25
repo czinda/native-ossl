@@ -397,6 +397,18 @@ fn allow_bignum_syms(mut b: bindgen::Builder) -> bindgen::Builder {
     b.allowlist_type("BIGNUM")
 }
 
+fn allow_obj_syms(mut b: bindgen::Builder) -> bindgen::Builder {
+    for sym in [
+        "OBJ_txt2obj",
+        "OBJ_obj2txt",
+        "OBJ_cmp",
+        "ASN1_OBJECT_free",
+    ] {
+        b = b.allowlist_function(sym);
+    }
+    b.allowlist_type("ASN1_OBJECT")
+}
+
 fn allow_signature_syms(mut b: bindgen::Builder) -> bindgen::Builder {
     for sym in [
         "EVP_SIGNATURE_fetch",
@@ -1067,6 +1079,7 @@ fn main() {
     builder = allow_mac_rand_syms(builder);
     builder = allow_pkey_syms(builder);
     builder = allow_bignum_syms(builder);
+    builder = allow_obj_syms(builder);
     builder = allow_signature_syms(builder);
     builder = allow_kdf_syms(builder);
     builder = allow_x509_syms(builder);

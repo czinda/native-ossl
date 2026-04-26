@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.6] — 2026-04-26
+
+Version bump for workspace synchronization with `native-ossl 0.1.6`; no
+functional changes to this crate.
+
 ## [0.1.5] — 2026-04-26
 
 ### Fixed
@@ -65,7 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cfg flags: `ossl320` (OpenSSL 3.2+), `ossl_v400` (OpenSSL 4.0+)
 - `fips-provider` feature flag for non-public OpenSSL headers required to implement a FIPS provider (vtable access, internal self-test APIs); not needed for code that merely runs in FIPS mode
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.3...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.6...HEAD
+[0.1.6]: https://codeberg.org/abbra/native-ossl/compare/v0.1.5...v0.1.6
+[0.1.5]: https://codeberg.org/abbra/native-ossl/compare/v0.1.4...v0.1.5
+[0.1.4]: https://codeberg.org/abbra/native-ossl/compare/v0.1.3...v0.1.4
 [0.1.3]: https://codeberg.org/abbra/native-ossl/compare/v0.1.2...v0.1.3
 [0.1.2]: https://codeberg.org/abbra/native-ossl/compare/v0.1.1...v0.1.2
 [0.1.1]: https://codeberg.org/abbra/native-ossl/compare/v0.1.0...v0.1.1

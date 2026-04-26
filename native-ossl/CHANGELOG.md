@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.6] — 2026-04-26
+
+### Added
+
+- `util::hex_encode` / `util::hex_decode` — public hex helpers, available to all
+  callers as `native_ossl::util::hex_encode` and `native_ossl::util::hex_decode`
+
+### Fixed
+
+- Remove `hex` crate from dev-dependencies; all internal call sites now use the
+  bundled `util::hex_encode` / `util::hex_decode` helpers, eliminating build
+  failures in offline or restricted environments (Fedora/COPR) where the external
+  crate was unavailable
+
 ## [0.1.5] — 2026-04-26
 
 ### Fixed
@@ -116,7 +130,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cfg flags forwarded from `native-ossl-sys`: `ossl320`, `ossl_v400`, and PQC algorithm flags (`ossl_mlkem`, `ossl_mldsa`, `ossl_slhdsa`)
 - `fips-provider` feature flag (enables internal FIPS provider APIs from `native-ossl-sys`)
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.3...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.6...HEAD
+[0.1.6]: https://codeberg.org/abbra/native-ossl/compare/v0.1.5...v0.1.6
+[0.1.5]: https://codeberg.org/abbra/native-ossl/compare/v0.1.4...v0.1.5
+[0.1.4]: https://codeberg.org/abbra/native-ossl/compare/v0.1.3...v0.1.4
 [0.1.3]: https://codeberg.org/abbra/native-ossl/compare/v0.1.2...v0.1.3
 [0.1.2]: https://codeberg.org/abbra/native-ossl/compare/v0.1.1...v0.1.2
 [0.1.1]: https://codeberg.org/abbra/native-ossl/compare/v0.1.0...v0.1.1

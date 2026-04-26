@@ -40,7 +40,7 @@ fn try_fips_context() -> Result<(), Box<dyn std::error::Error>> {
     digest_ctx.update(b"FIPS test")?;
     let mut out = [0u8; 32];
     digest_ctx.finish(&mut out)?;
-    println!("SHA-256 in FIPS context: {}", hex::encode(out));
+    println!("SHA-256 in FIPS context: {}", native_ossl::util::hex_encode(out));
 
     // MD5 is NOT FIPS-approved — fetch fails.
     let md5_result = DigestAlg::fetch_in(&ctx, c"MD5", None);

@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let size = mac_ctx.mac_size();
     let mut out = vec![0u8; size];
     let n = mac_ctx.finish(&mut out)?;
-    println!("HMAC result ({n} bytes): {}", hex::encode(&out[..n]));
+    println!("HMAC result ({n} bytes): {}", native_ossl::util::hex_encode(&out[..n]));
 
     // ── Configure RSA key generation via params ───────────────────────────────
 

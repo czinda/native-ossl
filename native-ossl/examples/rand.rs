@@ -9,10 +9,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut buf = [0u8; 32];
     Rand::fill(&mut buf)?;
-    println!("Random bytes:         {}", hex::encode(buf));
+    println!("Random bytes:         {}", native_ossl::util::hex_encode(buf));
 
     let key_bytes = Rand::bytes_private(32)?;
-    println!("Private random bytes: {}", hex::encode(&key_bytes));
+    println!("Private random bytes: {}", native_ossl::util::hex_encode(&key_bytes));
 
     // ── RandCtx — explicit DRBG instance ─────────────────────────────────────
 
@@ -39,14 +39,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ctx.generate(&mut a, &req)?;
     ctx.generate(&mut b, &req)?;
     assert_ne!(a, b, "consecutive generates must differ");
-    println!("CTR-DRBG output 1: {}", hex::encode(a));
-    println!("CTR-DRBG output 2: {}", hex::encode(b));
+    println!("CTR-DRBG output 1: {}", native_ossl::util::hex_encode(a));
+    println!("CTR-DRBG output 2: {}", native_ossl::util::hex_encode(b));
 
     // Clone shares the reference count — both handles produce independent output.
     let mut ctx2 = ctx.clone();
     let mut c = [0u8; 32];
     ctx2.generate(&mut c, &req)?;
-    println!("Cloned DRBG output: {}", hex::encode(c));
+    println!("Cloned DRBG output: {}", native_ossl::util::hex_encode(c));
 
     Ok(())
 }

@@ -378,6 +378,7 @@ impl CmacCtx {
 mod tests {
     use super::*;
     use crate::digest::DigestAlg;
+    use crate::util::hex_encode;
 
     #[test]
     fn fetch_hmac_succeeds() {
@@ -413,7 +414,7 @@ mod tests {
         let mac = ctx.finish_to_vec().unwrap();
 
         assert_eq!(
-            hex::encode(&mac),
+            hex_encode(&mac),
             "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
         );
     }
@@ -427,7 +428,7 @@ mod tests {
         let n = HmacCtx::oneshot(&digest, &key, b"Hi There", &mut out).unwrap();
         assert_eq!(n, 32);
         assert_eq!(
-            hex::encode(out),
+            hex_encode(out),
             "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
         );
     }

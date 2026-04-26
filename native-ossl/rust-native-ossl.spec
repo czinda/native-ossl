@@ -5,7 +5,7 @@
 %global crate native-ossl
 
 Name:           rust-native-ossl
-Version:        0.1.4
+Version:        0.1.5
 Release:        1%{?dist}
 Summary:        Native Rust idiomatic bindings to OpenSSL
 
@@ -15,9 +15,6 @@ Source:         %{crates_source}
 
 BuildRequires:  cargo-rpm-macros >= 24
 BuildRequires:  openssl-devel
-%if %{with check}
-BuildRequires:  (crate(hex/default) >= 0.4.0 with crate(hex/default) < 0.5.0)
-%endif
 
 %global _description %{expand:
 Native Rust idiomatic bindings to OpenSSL.}

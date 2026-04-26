@@ -15,8 +15,5 @@ fips-provider = ["native-ossl-sys/fips-provider"]
 [dependencies]
 native-ossl-sys = { path = "../native-ossl-sys", version="0.1.5" }
 
-[dev-dependencies]
-hex = "0.4"
-
 [lints]
 workspace = true

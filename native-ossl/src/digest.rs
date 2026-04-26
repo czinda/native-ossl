@@ -410,6 +410,7 @@ impl DigestAlg {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::{hex_decode, hex_encode};
 
     #[test]
     fn fetch_sha256_properties() {
@@ -442,7 +443,7 @@ mod tests {
         let n = ctx.finish(&mut out).unwrap();
         assert_eq!(n, 32);
         assert_eq!(
-            hex::encode(out),
+            hex_encode(&out),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     }
@@ -453,8 +454,7 @@ mod tests {
         let alg = DigestAlg::fetch(c"SHA2-256", None).unwrap();
         let got = alg.digest_to_vec(b"abc").unwrap();
         let expected =
-            hex::decode("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
-                .unwrap();
+            hex_decode("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
         assert_eq!(got, expected);
     }
 

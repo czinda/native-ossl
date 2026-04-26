@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "Random key ({} bytes): {}",
         key.len(),
-        hex::encode(key.as_ref())
+        native_ossl::util::hex_encode(key.as_ref())
     );
 
     // ── Derive key material directly into a SecretBuf ─────────────────────────
@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "Derived key ({} bytes): {}",
         derived.len(),
-        hex::encode(derived.as_ref())
+        native_ossl::util::hex_encode(derived.as_ref())
     );
 
     // ── Wrap an existing allocation ───────────────────────────────────────────
@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "Wrapped allocation ({} bytes): {}",
         secret.len(),
-        hex::encode(secret.as_ref())
+        native_ossl::util::hex_encode(secret.as_ref())
     );
 
     // ── Copy from a borrowed slice ────────────────────────────────────────────

@@ -60,7 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let req_der = req.to_der()?;
     println!("OCSP request DER: {} bytes", req_der.len());
-    println!("Hex: {}", hex::encode(&req_der));
+    println!("Hex: {}", native_ossl::util::hex_encode(&req_der));
 
     // At this point `req_der` would be sent as the body of an HTTP POST
     // to the OCSP responder URL found in the certificate's AIA extension.

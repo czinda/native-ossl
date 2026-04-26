@@ -30,7 +30,7 @@ fn ed25519_sign_verify() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "Ed25519 signature ({} bytes): {}",
         sig.len(),
-        hex::encode(&sig)
+        native_ossl::util::hex_encode(&sig)
     );
 
     // Verify with the public key.
@@ -88,7 +88,7 @@ fn ecdh_derive() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "ECDH P-256 shared secret ({} bytes): {}",
         alice_shared.len(),
-        hex::encode(&alice_shared)
+        native_ossl::util::hex_encode(&alice_shared)
     );
 
     Ok(())

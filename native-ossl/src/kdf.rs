@@ -833,6 +833,7 @@ impl<'a> Pkcs12KdfBuilder<'a> {
 mod tests {
     use super::*;
     use crate::digest::DigestAlg;
+    use crate::util::hex_encode;
 
     /// RFC 5869 Test Case 1 — `HKDF-SHA-256`, known-answer test.
     ///
@@ -860,7 +861,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            hex::encode(&okm),
+            hex_encode(&okm),
             "3cb25f25faacd57a90434f64d0362f2a\
              2d2d0a90cf1a5a4c5db02d56ecc4c5bf\
              34007208d5b887185865"
@@ -884,7 +885,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            hex::encode(&okm),
+            hex_encode(&okm),
             "8da4e775a563c18f715f802a063c5a31\
              b8a11f5c5ee1879ec3454e5f3c738d2d\
              9d201395faa4b61a96c8"
@@ -907,7 +908,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            hex::encode(&dk),
+            hex_encode(&dk),
             "120fb6cffcf8b32c43e7225256c4f837\
              a86548c92ccc35480805987cb70be17b"
         );

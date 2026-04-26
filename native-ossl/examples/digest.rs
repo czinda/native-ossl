@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut digest = [0u8; 32];
     ctx.finish(&mut digest)?;
-    println!("SHA-256: {}", hex::encode(digest));
+    println!("SHA-256: {}", native_ossl::util::hex_encode(digest));
     // d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592
 
     // ── SHA-3-256 ─────────────────────────────────────────────────────────────
@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut digest3 = [0u8; 32];
     ctx3.finish(&mut digest3)?;
-    println!("SHA3-256: {}", hex::encode(digest3));
+    println!("SHA3-256: {}", native_ossl::util::hex_encode(digest3));
 
     // ── Streaming (multi-update) ──────────────────────────────────────────────
 

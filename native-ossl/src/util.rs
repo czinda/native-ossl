@@ -2,6 +2,31 @@
 
 use native_ossl_sys as sys;
 
+// ── Hex encoding ─────────────────────────────────────────────────────────────
+
+/// Encode bytes as a lowercase hexadecimal string.
+#[must_use]
+pub fn hex_encode<T: AsRef<[u8]>>(b: T) -> String {
+    b.as_ref().iter().fold(String::new(), |mut s, x| {
+        use std::fmt::Write;
+        write!(s, "{x:02x}").unwrap();
+        s
+    })
+}
+
+/// Decode a lowercase hexadecimal string into bytes.
+///
+/// # Panics
+///
+/// Panics if `s` has odd length or contains non-hex characters.
+#[must_use]
+pub fn hex_decode(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}
+
 // ── Constant-time comparison ──────────────────────────────────────────────────
 
 /// Compare two byte slices in constant time, returning `true` iff they are equal.

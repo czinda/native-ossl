@@ -14,9 +14,6 @@ URL:            https://crates.io/crates/native-ossl-sys
 Source:         %{crates_source}
 # LICENSE lives at workspace root; not included in the crate tarball.
 Source1:        LICENSE
-# Relax bindgen version requirement from "0.71" to ">=0.70" so the Fedora
-# system bindgen satisfies the build dependency.
-Patch0:         Cargo.toml.patch
 
 BuildRequires:  cargo-rpm-macros >= 24
 BuildRequires:  openssl-devel
@@ -67,7 +64,7 @@ use the "fips-provider" feature of the "%{crate}" crate.
 %ghost %{crate_instdir}/Cargo.toml
 
 %prep
-%autosetup -n %{crate}-%{version} -p1
+%autosetup -n %{crate}-%{version}
 %cargo_prep
 
 %generate_buildrequires

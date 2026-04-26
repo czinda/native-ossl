@@ -4,22 +4,25 @@
 
 %global crate native-ossl
 
-Name:           rust-%{crate}
-Version:        0.1.0
+Name:           rust-native-ossl
+Version:        0.1.4
 Release:        1%{?dist}
-Summary:        Idiomatic Rust bindings to OpenSSL
+Summary:        Native Rust idiomatic bindings to OpenSSL
 
 License:        Apache-2.0
-URL:            https://crates.io/crates/%{crate}
+URL:            https://crates.io/crates/native-ossl
 Source:         %{crates_source}
+# LICENSE lives at workspace root; not included in the crate tarball.
+Source1:        LICENSE
 
 BuildRequires:  cargo-rpm-macros >= 24
 BuildRequires:  openssl-devel
+%if %{with check}
+BuildRequires:  (crate(hex/default) >= 0.4.0 with crate(hex/default) < 0.5.0)
+%endif
 
 %global _description %{expand:
-Safe, idiomatic Rust bindings to OpenSSL.  Covers symmetric ciphers, digests,
-MACs, KDFs, asymmetric keys (RSA, EC, Ed25519, X25519), X.509 certificates and
-CRLs, PKCS#12 archives, OCSP, TLS, and FIPS-mode support.}
+Native Rust idiomatic bindings to OpenSSL.}
 
 %description %{_description}
 
@@ -34,6 +37,7 @@ use the "%{crate}" crate.
 
 %files          devel
 %license %{crate_instdir}/LICENSE
+%doc %{crate_instdir}/CHANGELOG.md
 %doc %{crate_instdir}/README.md
 %{crate_instdir}/
 
@@ -58,10 +62,6 @@ BuildArch:      noarch
 This package contains library source intended for building other packages which
 use the "fips-provider" feature of the "%{crate}" crate.
 
-The fips-provider feature enables provider-internal FIPS APIs (vtable access,
-prov_ctx helpers).  It requires the OpenSSL source tree (OPENSSL_SOURCE_DIR)
-at build time to generate bindings for non-public OpenSSL headers.
-
 %files       -n %{name}+fips-provider-devel
 %ghost %{crate_instdir}/Cargo.toml
 
@@ -77,6 +77,7 @@ at build time to generate bindings for non-public OpenSSL headers.
 
 %install
 %cargo_install
+install -Dm644 %{SOURCE1} %{buildroot}%{crate_instdir}/LICENSE
 
 %if %{with check}
 %check
@@ -84,3 +85,5 @@ at build time to generate bindings for non-public OpenSSL headers.
 %endif
 
 %changelog
+* Sun Apr 26 2026 Alexander Bokovoy <ab@samba.org> - 0.1.4-1
+- Initial package of 0.1.4

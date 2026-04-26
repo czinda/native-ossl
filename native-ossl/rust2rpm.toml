@@ -2,3 +2,5 @@
 # native-ossl-sys links against system OpenSSL; openssl-devel is needed
 # so that %cargo_test can compile and link the test binaries.
 build = ["openssl-devel"]
+# hex is a dev-dependency used in digest, kdf, and mac tests.
+test = ["(crate(hex/default) >= 0.4.0 with crate(hex/default) < 0.5.0)"]

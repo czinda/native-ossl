@@ -88,10 +88,10 @@ lint-lib:
 # ──────────────────────────────────────────────────────────────────────────────
 
 regen-sys:
-	cd $(REPO_ROOT)/native-ossl-sys && rust2rpm .
+	cd $(REPO_ROOT)/native-ossl-sys && rust2rpm -r -I @$(SYS_VERSION)
 
 regen-lib:
-	cd $(REPO_ROOT)/native-ossl && rust2rpm .
+	cd $(REPO_ROOT)/native-ossl && rust2rpm -r -I @$(LIB_VERSION)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # check-deps — query dnf for each crates.io dep in Cargo.lock

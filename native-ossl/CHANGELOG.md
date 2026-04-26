@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.5] — 2026-04-26
+
+### Fixed
+
+- Include `LICENSE` file in the published crate tarball (previously absent because the file lives at the workspace root)
+- Add `hex` dev-dependency to RPM `BuildRequires` so `%check` compiles correctly in Fedora build environments
+
 ## [0.1.4] — 2026-04-25
 
 ### Added

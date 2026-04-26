@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.5] — 2026-04-26
+
+### Fixed
+
+- Widen `bindgen` build dependency from `"0.71"` to `">=0.71, <0.73"` — Fedora 44/45 ships `bindgen 0.72.1` which did not satisfy the previous strict pin
+- Include `LICENSE` file in the published crate tarball (previously absent because the file lives at the workspace root)
+
 ## [0.1.4] — 2026-04-25
 
 ### Added

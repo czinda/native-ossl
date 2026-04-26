@@ -5,7 +5,7 @@
 %global crate native-ossl-sys
 
 Name:           rust-native-ossl-sys
-Version:        0.1.5
+Version:        0.1.6
 Release:        1%{?dist}
 Summary:        Native OpenSSL system bindings
 

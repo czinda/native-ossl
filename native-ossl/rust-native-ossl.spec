@@ -12,8 +12,6 @@ Summary:        Native Rust idiomatic bindings to OpenSSL
 License:        Apache-2.0
 URL:            https://crates.io/crates/native-ossl
 Source:         %{crates_source}
-# LICENSE lives at workspace root; not included in the crate tarball.
-Source1:        LICENSE
 
 BuildRequires:  cargo-rpm-macros >= 24
 BuildRequires:  openssl-devel
@@ -77,7 +75,6 @@ use the "fips-provider" feature of the "%{crate}" crate.
 
 %install
 %cargo_install
-install -Dm644 %{SOURCE1} %{buildroot}%{crate_instdir}/LICENSE
 
 %if %{with check}
 %check
@@ -85,5 +82,3 @@ install -Dm644 %{SOURCE1} %{buildroot}%{crate_instdir}/LICENSE
 %endif
 
 %changelog
-* Sun Apr 26 2026 Alexander Bokovoy <ab@samba.org> - 0.1.4-1
-- Initial package of 0.1.4

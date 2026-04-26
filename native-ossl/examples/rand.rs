@@ -9,10 +9,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut buf = [0u8; 32];
     Rand::fill(&mut buf)?;
-    println!("Random bytes:         {}", native_ossl::util::hex_encode(buf));
+    println!(
+        "Random bytes:         {}",
+        native_ossl::util::hex_encode(buf)
+    );
 
     let key_bytes = Rand::bytes_private(32)?;
-    println!("Private random bytes: {}", native_ossl::util::hex_encode(&key_bytes));
+    println!(
+        "Private random bytes: {}",
+        native_ossl::util::hex_encode(&key_bytes)
+    );
 
     // ── RandCtx — explicit DRBG instance ─────────────────────────────────────
 

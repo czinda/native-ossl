@@ -443,7 +443,7 @@ mod tests {
         let n = ctx.finish(&mut out).unwrap();
         assert_eq!(n, 32);
         assert_eq!(
-            hex_encode(&out),
+            hex_encode(out),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     }

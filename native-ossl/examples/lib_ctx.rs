@@ -20,7 +20,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ctx.update(b"hello")?;
     let mut out = [0u8; 32];
     ctx.finish(&mut out)?;
-    println!("Global context SHA-256: {}", native_ossl::util::hex_encode(out));
+    println!(
+        "Global context SHA-256: {}",
+        native_ossl::util::hex_encode(out)
+    );
 
     // ── Isolated library context ───────────────────────────────────────────────
 
@@ -35,7 +38,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ctx2.update(b"hello")?;
     let mut out2 = [0u8; 32];
     ctx2.finish(&mut out2)?;
-    println!("Isolated context SHA-256: {}", native_ossl::util::hex_encode(out2));
+    println!(
+        "Isolated context SHA-256: {}",
+        native_ossl::util::hex_encode(out2)
+    );
 
     assert_eq!(out, out2, "both contexts must produce the same digest");
     println!("Results agree: OK");

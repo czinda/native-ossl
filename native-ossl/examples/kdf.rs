@@ -30,7 +30,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .info(b"expand-only context")
         .mode(native_ossl::kdf::HkdfMode::ExpandOnly)
         .derive(&mut expanded)?;
-    println!("HKDF-Expand OKM:  {}", native_ossl::util::hex_encode(expanded));
+    println!(
+        "HKDF-Expand OKM:  {}",
+        native_ossl::util::hex_encode(expanded)
+    );
 
     // ── PBKDF2-HMAC-SHA-256 (RFC 8018) ───────────────────────────────────────
 
@@ -52,7 +55,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ScryptBuilder::new(password, scrypt_salt)
         .params(params)
         .derive(&mut scrypt_key)?;
-    println!("scrypt derived key: {}", native_ossl::util::hex_encode(scrypt_key));
+    println!(
+        "scrypt derived key: {}",
+        native_ossl::util::hex_encode(scrypt_key)
+    );
 
     Ok(())
 }

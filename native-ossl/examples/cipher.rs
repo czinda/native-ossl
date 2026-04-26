@@ -34,7 +34,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ciphertext.len(),
         native_ossl::util::hex_encode(&ciphertext)
     );
-    println!("GCM tag:               {}", native_ossl::util::hex_encode(tag));
+    println!(
+        "GCM tag:               {}",
+        native_ossl::util::hex_encode(tag)
+    );
 
     // Decrypt and authenticate.
     let mut dec = AeadDecryptCtx::new(&alg, &key, &nonce, None)?;

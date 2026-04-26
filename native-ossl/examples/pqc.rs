@@ -56,7 +56,10 @@ fn ml_kem() -> Result<(), Box<dyn std::error::Error>> {
     let result = enc.encapsulate()?;
     println!("Wrapped key:   {} bytes", result.wrapped_key.len());
     println!("Shared secret: {} bytes", result.shared_secret.len());
-    println!("Sender's ss:   {}", native_ossl::util::hex_encode(&result.shared_secret));
+    println!(
+        "Sender's ss:   {}",
+        native_ossl::util::hex_encode(&result.shared_secret)
+    );
 
     // Recipient: decapsulate using the private key and the received wrapped key.
     let mut dec = DecapCtx::new(&priv_key)?;

@@ -17,7 +17,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // One-shot convenience method writes into a caller-supplied buffer.
     let mut tag = [0u8; 32];
     HmacCtx::oneshot(&sha256, hmac_key, message, &mut tag)?;
-    println!("HMAC-SHA-256 (one-shot): {}", native_ossl::util::hex_encode(tag));
+    println!(
+        "HMAC-SHA-256 (one-shot): {}",
+        native_ossl::util::hex_encode(tag)
+    );
 
     // Streaming: identical result.
     let mut ctx = HmacCtx::new(&sha256, hmac_key)?;

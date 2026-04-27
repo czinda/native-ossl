@@ -945,67 +945,8 @@ fn build_fips_bindings(paths: &OsslPaths, out_dir: &Path) {
     // source_path/providers/common/include contains prov/providercommon.h and prov/provider_ctx.h
     let prov_common_include = source_path.join("providers").join("common").join("include");
 
-    let fips_wrapper = out_dir.join("fips_wrapper.h");
-    write_if_changed(
-        &fips_wrapper,
-        b"/* Non-public OpenSSL headers for fips-provider feature */\n\
-          /* Intentionally NOT defining FIPS_MODULE: native-ossl wraps the */\n\
-          /* system libcrypto, so EVP_PKEY structs use the full (non-FIPS) layout. */\n\
-          \n\
-          /*\n\
-           * Pre-empt <internal/refcount.h> to strip _Atomic from CRYPTO_REF_COUNT.\n\
-           *\n\
-           * WHY: evp_signature_st and evp_pkey_st embed CRYPTO_REF_COUNT by value.\n\
-           * On C11-atomics platforms, CRYPTO_REF_COUNT is `struct { _Atomic int val; }`.\n\
-           * The CURRENT reason these structs are still opaque in the generated bindings\n\
-           * is NOT _Atomic -- it is that OSSL_FUNC_*_fn typedefs in core_dispatch.h\n\
-           * use the K&R function-type form (`typedef T (fn_t)(args)`) rather than the\n\
-           * pointer-to-function form (`typedef T (*fn_t)(args)`), and bindgen 0.71.1\n\
-           * cannot translate K&R function-type typedefs to Rust; any struct with fields\n\
-           * of those types therefore becomes opaque.\n\
-           *\n\
-           * FUTURE-PROOFING: If a future bindgen release fixes the K&R typedef issue,\n\
-           * _Atomic in CRYPTO_REF_COUNT would become the *next* blocker.  We pre-empt\n\
-           * refcount.h now so that fix becomes the only remaining step:\n\
-           *   - Claim refcount.h's guard (OSSL_INTERNAL_REFCOUNT_H) to skip the header.\n\
-           *   - Define CRYPTO_REF_COUNT with plain `int val` (no _Atomic).\n\
-           *   - On platforms where ATOMIC_INT_LOCK_FREE > 0 (verified below with\n\
-           *     _Static_assert), `_Atomic int` and `int` are layout-identical, so\n\
-           *     the generated struct layouts remain byte-accurate on all such targets.\n\
-           *\n\
-           * This wrapper is ONLY consumed by bindgen, never compiled into real code,\n\
-           * so the stripped atomic qualifier has no runtime consequence.\n\
-           */\n\
-          /* Assert the layout assumption before cloaking refcount.h. */\n\
-          #include <stdatomic.h>\n\
-          #if defined(ATOMIC_INT_LOCK_FREE) && ATOMIC_INT_LOCK_FREE > 0\n\
-          _Static_assert(sizeof(_Atomic int) == sizeof(int),\n\
-              \"fips_wrapper: _Atomic int and int differ in size on this target\");\n\
-          _Static_assert(_Alignof(_Atomic int) == _Alignof(int),\n\
-              \"fips_wrapper: _Atomic int and int differ in alignment on this target\");\n\
-          #endif\n\
-          \n\
-          #define OSSL_INTERNAL_REFCOUNT_H\n\
-          typedef struct { int val; } CRYPTO_REF_COUNT;\n\
-          \n\
-          #include <openssl/evp.h>\n\
-          #include <crypto/evp.h>\n\
-          #include <openssl/fips_names.h>\n\
-          #include <internal/provider.h>\n\
-          #include <evp_local.h>\n\
-          #include <prov/providercommon.h>\n\
-          #include <prov/provider_ctx.h>\n\
-          #include <openssl/self_test.h>\n\
-          \n\
-          int OSSL_provider_init_int(\n\
-              const OSSL_CORE_HANDLE *handle,\n\
-              const OSSL_DISPATCH *in,\n\
-              const OSSL_DISPATCH **out,\n\
-              void **provctx);\n",
-    );
-
     let fips_bindings = bindgen::Builder::default()
-        .header(fips_wrapper.to_str().unwrap())
+        .header_contents("fips_wrapper.h", FIPS_WRAPPER_H)
         .layout_tests(false)
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         // System installed OpenSSL includes (for public types like OSSL_PARAM).
@@ -1059,21 +1000,91 @@ fn build_fips_bindings(paths: &OsslPaths, out_dir: &Path) {
     compute_keydata_offset(paths, &source_include, out_dir);
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+// ── Wrapper header contents ───────────────────────────────────────────────────
 
-/// Write `content` to `path` only when the existing file differs.
+/// Public OpenSSL headers pulled in for the main bindgen pass.
 ///
-/// `std::fs::write` always updates mtime even for identical content.
-/// Because `bindgen::CargoCallbacks` emits `cargo:rerun-if-changed` for every
-/// header it reads — including the ones we synthesise in `$OUT_DIR` — an
-/// unconditional write causes Cargo to consider the crate dirty on every
-/// invocation, forcing a full rebuild even when nothing has changed.
-fn write_if_changed(path: &Path, content: &[u8]) {
-    if std::fs::read(path).ok().as_deref() != Some(content) {
-        std::fs::write(path, content)
-            .unwrap_or_else(|e| panic!("failed to write {}: {e}", path.display()));
-    }
-}
+/// Passed via `header_contents` (in-memory) rather than written to `$OUT_DIR`
+/// as a real file.  Writing a synthesised header to disk and using it as a
+/// `cargo:rerun-if-changed` input causes Cargo to mark the crate dirty on
+/// every build: the file's mtime is always newer than the fingerprint recorded
+/// at the end of the previous build.
+/// Non-public OpenSSL headers for the `fips-provider` feature bindgen pass.
+///
+/// See `WRAPPER_H` for why this is passed via `header_contents` rather than
+/// written to disk.
+const FIPS_WRAPPER_H: &str = "/* Non-public OpenSSL headers for fips-provider feature */\n\
+     /* Intentionally NOT defining FIPS_MODULE: native-ossl wraps the */\n\
+     /* system libcrypto, so EVP_PKEY structs use the full (non-FIPS) layout. */\n\
+     \n\
+     /*\n\
+      * Pre-empt <internal/refcount.h> to strip _Atomic from CRYPTO_REF_COUNT.\n\
+      *\n\
+      * WHY: evp_signature_st and evp_pkey_st embed CRYPTO_REF_COUNT by value.\n\
+      * On C11-atomics platforms, CRYPTO_REF_COUNT is `struct { _Atomic int val; }`.\n\
+      * The CURRENT reason these structs are still opaque in the generated bindings\n\
+      * is NOT _Atomic -- it is that OSSL_FUNC_*_fn typedefs in core_dispatch.h\n\
+      * use the K&R function-type form (`typedef T (fn_t)(args)`) rather than the\n\
+      * pointer-to-function form (`typedef T (*fn_t)(args)`), and bindgen 0.71.1\n\
+      * cannot translate K&R function-type typedefs to Rust; any struct with fields\n\
+      * of those types therefore becomes opaque.\n\
+      *\n\
+      * FUTURE-PROOFING: If a future bindgen release fixes the K&R typedef issue,\n\
+      * _Atomic in CRYPTO_REF_COUNT would become the *next* blocker.  We pre-empt\n\
+      * refcount.h now so that fix becomes the only remaining step:\n\
+      *   - Claim refcount.h's guard (OSSL_INTERNAL_REFCOUNT_H) to skip the header.\n\
+      *   - Define CRYPTO_REF_COUNT with plain `int val` (no _Atomic).\n\
+      *   - On platforms where ATOMIC_INT_LOCK_FREE > 0 (verified below with\n\
+      *     _Static_assert), `_Atomic int` and `int` are layout-identical, so\n\
+      *     the generated struct layouts remain byte-accurate on all such targets.\n\
+      *\n\
+      * This wrapper is ONLY consumed by bindgen, never compiled into real code,\n\
+      * so the stripped atomic qualifier has no runtime consequence.\n\
+      */\n\
+     /* Assert the layout assumption before cloaking refcount.h. */\n\
+     #include <stdatomic.h>\n\
+     #if defined(ATOMIC_INT_LOCK_FREE) && ATOMIC_INT_LOCK_FREE > 0\n\
+     _Static_assert(sizeof(_Atomic int) == sizeof(int),\n\
+         \"fips_wrapper: _Atomic int and int differ in size on this target\");\n\
+     _Static_assert(_Alignof(_Atomic int) == _Alignof(int),\n\
+         \"fips_wrapper: _Atomic int and int differ in alignment on this target\");\n\
+     #endif\n\
+     \n\
+     #define OSSL_INTERNAL_REFCOUNT_H\n\
+     typedef struct { int val; } CRYPTO_REF_COUNT;\n\
+     \n\
+     #include <openssl/evp.h>\n\
+     #include <crypto/evp.h>\n\
+     #include <openssl/fips_names.h>\n\
+     #include <internal/provider.h>\n\
+     #include <evp_local.h>\n\
+     #include <prov/providercommon.h>\n\
+     #include <prov/provider_ctx.h>\n\
+     #include <openssl/self_test.h>\n\
+     \n\
+     int OSSL_provider_init_int(\n\
+         const OSSL_CORE_HANDLE *handle,\n\
+         const OSSL_DISPATCH *in,\n\
+         const OSSL_DISPATCH **out,\n\
+         void **provctx);\n";
+
+const WRAPPER_H: &str = "#include <openssl/evp.h>\n\
+    #include <openssl/bio.h>\n\
+    #include <openssl/x509.h>\n\
+    #include <openssl/x509_vfy.h>\n\
+    #include <openssl/ssl.h>\n\
+    #include <openssl/rand.h>\n\
+    #include <openssl/kdf.h>\n\
+    #include <openssl/err.h>\n\
+    #include <openssl/param_build.h>\n\
+    #include <openssl/core_names.h>\n\
+    #include <openssl/crypto.h>\n\
+    #include <openssl/provider.h>\n\
+    #include <openssl/pkcs12.h>\n\
+    #include <openssl/ocsp.h>\n\
+    #include <openssl/stack.h>\n\
+    #include <openssl/decoder.h>\n\
+    #include <openssl/cms.h>\n";
 
 // ── Entry point ───────────────────────────────────────────────────────────────
 
@@ -1097,30 +1108,8 @@ fn main() {
         build_fips_bindings(&paths, &out_dir);
     }
 
-    let wrapper_header = out_dir.join("wrapper.h");
-    write_if_changed(
-        &wrapper_header,
-        b"#include <openssl/evp.h>\n\
-          #include <openssl/bio.h>\n\
-          #include <openssl/x509.h>\n\
-          #include <openssl/x509_vfy.h>\n\
-          #include <openssl/ssl.h>\n\
-          #include <openssl/rand.h>\n\
-          #include <openssl/kdf.h>\n\
-          #include <openssl/err.h>\n\
-          #include <openssl/param_build.h>\n\
-          #include <openssl/core_names.h>\n\
-          #include <openssl/crypto.h>\n\
-          #include <openssl/provider.h>\n\
-          #include <openssl/pkcs12.h>\n\
-          #include <openssl/ocsp.h>\n\
-          #include <openssl/stack.h>\n\
-          #include <openssl/decoder.h>\n\
-          #include <openssl/cms.h>\n",
-    );
-
     let mut builder = bindgen::Builder::default()
-        .header(wrapper_header.to_str().unwrap())
+        .header_contents("wrapper.h", WRAPPER_H)
         .parse_callbacks(Box::new(OsslCallbacks))
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .layout_tests(false)

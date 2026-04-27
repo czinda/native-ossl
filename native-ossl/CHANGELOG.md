@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.7] — 2026-04-27
+
+Version bump for workspace synchronization with `native-ossl-sys 0.1.7`; no
+functional changes to this crate.
+
 ## [0.1.6] — 2026-04-26
 
 ### Added
@@ -130,7 +135,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cfg flags forwarded from `native-ossl-sys`: `ossl320`, `ossl_v400`, and PQC algorithm flags (`ossl_mlkem`, `ossl_mldsa`, `ossl_slhdsa`)
 - `fips-provider` feature flag (enables internal FIPS provider APIs from `native-ossl-sys`)
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.6...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.7...HEAD
+[0.1.7]: https://codeberg.org/abbra/native-ossl/compare/v0.1.6...v0.1.7
 [0.1.6]: https://codeberg.org/abbra/native-ossl/compare/v0.1.5...v0.1.6
 [0.1.5]: https://codeberg.org/abbra/native-ossl/compare/v0.1.4...v0.1.5
 [0.1.4]: https://codeberg.org/abbra/native-ossl/compare/v0.1.3...v0.1.4

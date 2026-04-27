@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.7] — 2026-04-27
+
+### Fixed
+
+- Replace `Builder::header(path)` with `Builder::header_contents(name, content)` for
+  both bindgen passes (`wrapper.h` and `fips_wrapper.h`).  Writing synthesised headers
+  to `$OUT_DIR` caused `bindgen::CargoCallbacks` to emit `cargo:rerun-if-changed` for
+  those files; because the file mtime was set during the build it was always newer than
+  cargo's fingerprint reference time, marking `native-ossl-sys` dirty on every
+  subsequent invocation and doubling compile times in RPM builds where `%cargo_build`
+  and `%cargo_test` run as separate cargo processes.  Passing content as an in-memory
+  buffer eliminates the tracked files entirely while still allowing cargo to detect real
+  changes to the installed OpenSSL headers.
+
 ## [0.1.6] — 2026-04-26
 
 Version bump for workspace synchronization with `native-ossl 0.1.6`; no
@@ -70,7 +84,8 @@ functional changes to this crate.
 - Cfg flags: `ossl320` (OpenSSL 3.2+), `ossl_v400` (OpenSSL 4.0+)
 - `fips-provider` feature flag for non-public OpenSSL headers required to implement a FIPS provider (vtable access, internal self-test APIs); not needed for code that merely runs in FIPS mode
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.6...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.7...HEAD
+[0.1.7]: https://codeberg.org/abbra/native-ossl/compare/v0.1.6...v0.1.7
 [0.1.6]: https://codeberg.org/abbra/native-ossl/compare/v0.1.5...v0.1.6
 [0.1.5]: https://codeberg.org/abbra/native-ossl/compare/v0.1.4...v0.1.5
 [0.1.4]: https://codeberg.org/abbra/native-ossl/compare/v0.1.3...v0.1.4

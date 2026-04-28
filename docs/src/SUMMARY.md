@@ -26,6 +26,10 @@
 - [TLS](guide/ssl.md)
 - [FIPS](guide/fips.md)
 
+# Integrations
+
+- [ring API Compatibility](integrations/ring.md)
+
 # Developer Guide
 
 - [Architecture](dev/architecture.md)

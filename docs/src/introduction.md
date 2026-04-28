@@ -69,9 +69,14 @@ println!("{}", hex::encode(out));
 native-ossl/              workspace root
 ├── native-ossl-sys/      raw FFI (bindgen output, unsafe only)
 ├── native-ossl/          safe Rust wrappers (public API)
+├── ring-native-ossl/     ring-compatible API backed by native-ossl
 └── examples/
     └── encrypt-demo/     hybrid RSA-OAEP + AES-256-GCM demo
 ```
 
-All public API lives in `native-ossl`. The `native-ossl-sys` crate is an implementation
-detail; callers never import it directly.
+All public API lives in `native-ossl`. The `native-ossl-sys` crate is an
+implementation detail; callers never import it directly.
+
+`ring-native-ossl` provides a structural drop-in for the `ring` crate so that
+code written against ring's API can transparently switch to OpenSSL. See
+[ring API Compatibility](integrations/ring.md).

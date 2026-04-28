@@ -1,0 +1,4 @@
+[requires]
+# ring-native-ossl depends on native-ossl, which links against system OpenSSL;
+# openssl-devel is needed so that %cargo_test can compile and link test binaries.
+build = ["openssl-devel"]

@@ -20,36 +20,51 @@ SHELL       := /bin/bash
 
 REPO_ROOT  := $(realpath ../..)
 
-SYS_SPEC   := $(REPO_ROOT)/native-ossl-sys/rust-native-ossl-sys.spec
-LIB_SPEC   := $(REPO_ROOT)/native-ossl/rust-native-ossl.spec
+SYS_SPEC    := $(REPO_ROOT)/native-ossl-sys/rust-native-ossl-sys.spec
+LIB_SPEC    := $(REPO_ROOT)/native-ossl/rust-native-ossl.spec
+RING_SPEC   := $(REPO_ROOT)/ring-native-ossl/rust-ring-native-ossl.spec
+RUSTLS_SPEC := $(REPO_ROOT)/rustls-native-ossl/rust-rustls-native-ossl.spec
 
-SYS_VERSION := $(shell awk '/^Version:/{print $$2; exit}' $(SYS_SPEC))
-LIB_VERSION := $(shell awk '/^Version:/{print $$2; exit}' $(LIB_SPEC))
+SYS_VERSION   := $(shell awk '/^Version:/{print $$2; exit}' $(SYS_SPEC))
+LIB_VERSION   := $(shell awk '/^Version:/{print $$2; exit}' $(LIB_SPEC))
+RING_VERSION  := $(shell awk '/^Version:/{print $$2; exit}' $(RING_SPEC))
+RUSTLS_VERSION := $(shell awk '/^Version:/{print $$2; exit}' $(RUSTLS_SPEC))
 
-.PHONY: all all-srpms srpm-sys srpm-lib mock-sys mock-lib lint-sys lint-lib \
-        regen-sys regen-lib check-deps clean help
+.PHONY: all all-srpms srpm-sys srpm-lib srpm-ring srpm-rustls \
+        mock-sys mock-lib mock-ring mock-rustls \
+        lint-sys lint-lib lint-ring lint-rustls \
+        regen-sys regen-lib regen-ring regen-rustls \
+        check-deps clean help
 
 all: all-srpms
 
 help:
 	@echo "Targets:"
-	@echo "  all-srpms    — build SRPMs for both crates (default)"
-	@echo "  srpm-sys     — SRPM for native-ossl-sys $(SYS_VERSION)"
-	@echo "  srpm-lib     — SRPM for native-ossl $(LIB_VERSION)"
-	@echo "  mock-sys     — rebuild native-ossl-sys SRPM in mock chroot"
-	@echo "  mock-lib     — rebuild native-ossl SRPM in mock chroot"
-	@echo "  lint-sys     — run rpmlint on rust-native-ossl-sys.spec"
-	@echo "  lint-lib     — run rpmlint on rust-native-ossl.spec"
-	@echo "  regen-sys    — regenerate rust-native-ossl-sys.spec with rust2rpm"
-	@echo "  regen-lib    — regenerate rust-native-ossl.spec with rust2rpm"
-	@echo "  check-deps   — check which dep crates are packaged as system RPMs"
-	@echo "  clean        — remove generated *.src.rpm files"
+	@echo "  all-srpms      — build SRPMs for all four crates (default)"
+	@echo "  srpm-sys       — SRPM for native-ossl-sys $(SYS_VERSION)"
+	@echo "  srpm-lib       — SRPM for native-ossl $(LIB_VERSION)"
+	@echo "  srpm-ring      — SRPM for ring-native-ossl $(RING_VERSION)"
+	@echo "  srpm-rustls    — SRPM for rustls-native-ossl $(RUSTLS_VERSION)"
+	@echo "  mock-sys       — rebuild native-ossl-sys SRPM in mock chroot"
+	@echo "  mock-lib       — rebuild native-ossl SRPM in mock chroot"
+	@echo "  mock-ring      — rebuild ring-native-ossl SRPM in mock chroot"
+	@echo "  mock-rustls    — rebuild rustls-native-ossl SRPM in mock chroot"
+	@echo "  lint-sys       — run rpmlint on rust-native-ossl-sys.spec"
+	@echo "  lint-lib       — run rpmlint on rust-native-ossl.spec"
+	@echo "  lint-ring      — run rpmlint on rust-ring-native-ossl.spec"
+	@echo "  lint-rustls    — run rpmlint on rust-rustls-native-ossl.spec"
+	@echo "  regen-sys      — regenerate rust-native-ossl-sys.spec with rust2rpm"
+	@echo "  regen-lib      — regenerate rust-native-ossl.spec with rust2rpm"
+	@echo "  regen-ring     — regenerate rust-ring-native-ossl.spec with rust2rpm"
+	@echo "  regen-rustls   — regenerate rust-rustls-native-ossl.spec with rust2rpm"
+	@echo "  check-deps     — check which dep crates are packaged as system RPMs"
+	@echo "  clean          — remove generated *.src.rpm files"
 
 # ──────────────────────────────────────────────────────────────────────────────
 # per-crate SRPMs
 # ──────────────────────────────────────────────────────────────────────────────
 
-all-srpms: srpm-sys srpm-lib
+all-srpms: srpm-sys srpm-lib srpm-ring srpm-rustls
 
 srpm-sys:
 	@echo "Building native-ossl-sys SRPM…"
@@ -63,6 +78,18 @@ srpm-lib:
 	    --define "_srcrpmdir $(CURDIR)"
 	@echo "Done."
 
+srpm-ring:
+	@echo "Building ring-native-ossl SRPM…"
+	rpmbuild -bs $(RING_SPEC) \
+	    --define "_srcrpmdir $(CURDIR)"
+	@echo "Done."
+
+srpm-rustls:
+	@echo "Building rustls-native-ossl SRPM…"
+	rpmbuild -bs $(RUSTLS_SPEC) \
+	    --define "_srcrpmdir $(CURDIR)"
+	@echo "Done."
+
 # ──────────────────────────────────────────────────────────────────────────────
 # mock
 # ──────────────────────────────────────────────────────────────────────────────
@@ -72,6 +99,12 @@ mock-sys: srpm-sys
 
 mock-lib: srpm-lib
 	mock --rebuild rust-native-ossl-$(LIB_VERSION)-*.src.rpm
+
+mock-ring: srpm-ring
+	mock --rebuild rust-ring-native-ossl-$(RING_VERSION)-*.src.rpm
+
+mock-rustls: srpm-rustls
+	mock --rebuild rust-rustls-native-ossl-$(RUSTLS_VERSION)-*.src.rpm
 
 # ──────────────────────────────────────────────────────────────────────────────
 # lint
@@ -83,6 +116,12 @@ lint-sys:
 lint-lib:
 	rpmlint $(LIB_SPEC)
 
+lint-ring:
+	rpmlint $(RING_SPEC)
+
+lint-rustls:
+	rpmlint $(RUSTLS_SPEC)
+
 # ──────────────────────────────────────────────────────────────────────────────
 # regen — regenerate spec files with rust2rpm
 # ──────────────────────────────────────────────────────────────────────────────
@@ -92,6 +131,12 @@ regen-sys:
 
 regen-lib:
 	cd $(REPO_ROOT)/native-ossl && rust2rpm -r -I @$(LIB_VERSION)
+
+regen-ring:
+	cd $(REPO_ROOT)/ring-native-ossl && rust2rpm -r -I @$(RING_VERSION)
+
+regen-rustls:
+	cd $(REPO_ROOT)/rustls-native-ossl && rust2rpm -r -I @$(RUSTLS_VERSION)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # check-deps — query dnf for each crates.io dep in Cargo.lock

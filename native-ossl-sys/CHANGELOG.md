@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.8] — 2026-04-28
 
+### Added
+
+- Add native-ossl-sys 0.1.8 changelog entry
 
 ## [0.1.7] — 2026-04-27
 

@@ -8,7 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.8] — 2026-04-28
+
+Workspace version bump; no functional changes to this crate.
+
 ## [0.1.7] — 2026-04-28
 
-Initial release of `ring-native-ossl`: a ring-compatible API backed by
-native-ossl (OpenSSL).
+Initial release.  `ring-native-ossl` is a structural drop-in for the `ring`
+crate backed by native-ossl (OpenSSL).
+
+### Added
+
+- `ring::digest` — SHA-1, SHA-256, SHA-384, SHA-512 digest contexts
+- `ring::hmac` — HMAC with SHA-256/384/512; keys zeroed on drop via
+  `OPENSSL_cleanse`
+- `ring::hkdf` — HKDF extract/expand over SHA-256/384/512
+- `ring::aead` — AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305 with
+  `LessSafeKey` and nonce sequencing; key material zeroed on drop
+- `ring::agreement` — ECDH over X25519, P-256, and P-384; peer public keys
+  validated for uncompressed-point format and exact length before use
+- `ring::signature` — ECDSA sign/verify (P-256, P-384), Ed25519, RSA-PSS,
+  RSA-PKCS1 (sign and verify)
+- `ring::rand` — `SecureRandom` backed by `RAND_bytes`

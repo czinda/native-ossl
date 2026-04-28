@@ -1,9 +1,22 @@
 [workspace]
-members  = ["native-ossl-sys", "native-ossl", "examples/encrypt-demo"]
+members  = [
+    "native-ossl-sys",
+    "native-ossl",
+    "examples/encrypt-demo",
+    "ring-native-ossl",
+    "rustls-native-ossl",
+]
 resolver = "2"
 
 [workspace.package]
 version = "0.1.7"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+native-ossl      = { path = "native-ossl",     version = "0.1.7" }
+rustls           = { version = "0.23", default-features = false }
+rustls-pki-types = { version = "1" }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

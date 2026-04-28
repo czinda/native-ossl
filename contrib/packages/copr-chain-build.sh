@@ -1,13 +1,17 @@
 #!/bin/bash
 # copr-chain-build.sh — submit native-ossl packages to COPR in dependency order.
 #
-# Build plan (two sequential stages):
+# Build plan (three sequential stages):
 #
 #   Stage 1 — no native-ossl deps:
 #     rust-native-ossl-sys
 #
 #   Stage 2 (after 1) — needs rust-native-ossl-sys-devel:
 #     rust-native-ossl
+#
+#   Stage 3 (after 2, parallel) — needs rust-native-ossl-devel:
+#     rust-ring-native-ossl
+#     rust-rustls-native-ossl
 #
 # Usage:
 #   copr-chain-build.sh [OPTIONS] COPR_PROJECT
@@ -103,6 +107,8 @@ done
 ALL_PKGS=(
     rust-native-ossl-sys
     rust-native-ossl
+    rust-ring-native-ossl
+    rust-rustls-native-ossl
 )
 
 declare -A SRPM_PATH
@@ -137,25 +143,46 @@ A2=$(submit "rust-native-ossl" "${SRPM_PATH[rust-native-ossl]}" --after-build-id
 info "  → build ID $A2" >&2
 echo ""
 
+# ── stage 3: ring-native-ossl + rustls-native-ossl (parallel, after stage 2) ─
+# Both crates depend on rust-native-ossl-devel but not on each other, so they
+# are submitted simultaneously with the same --after-build-id constraint.
+
+[[ -v SRPM_PATH[rust-ring-native-ossl] ]] \
+    || die "rust-ring-native-ossl SRPM not found in $SRPM_DIR"
+[[ -v SRPM_PATH[rust-rustls-native-ossl] ]] \
+    || die "rust-rustls-native-ossl SRPM not found in $SRPM_DIR"
+
+info "=== Stage 3 — ring-native-ossl + rustls-native-ossl (parallel, after stage 2) ===" >&2
+A3R=$(submit "rust-ring-native-ossl"   "${SRPM_PATH[rust-ring-native-ossl]}"   --after-build-id "$A2")
+info "  → ring build ID $A3R" >&2
+A3T=$(submit "rust-rustls-native-ossl" "${SRPM_PATH[rust-rustls-native-ossl]}" --after-build-id "$A2")
+info "  → rustls build ID $A3T" >&2
+echo ""
+
 # ── summary ───────────────────────────────────────────────────────────────────
 
-info "=== Submitted 2 builds to $COPR_PROJECT ==="
-info "  S1 (native-ossl-sys): $A1"
-info "  S2 (native-ossl):     $A2"
+info "=== Submitted 4 builds to $COPR_PROJECT ==="
+info "  S1 (native-ossl-sys):    $A1"
+info "  S2 (native-ossl):        $A2"
+info "  S3 (ring-native-ossl):   $A3R"
+info "  S3 (rustls-native-ossl): $A3T"
 echo ""
-info "COPR will start stage 2 after stage 1 succeeds."
+info "COPR will start stage 2 after stage 1 succeeds, then stage 3 after stage 2."
 info "Monitor at: https://copr.fedorainfracloud.org/coprs/${COPR_PROJECT}/builds/"
 echo ""
 
 if [[ "$WAIT" == 1 ]]; then
-    info "Waiting for Stage 2 (copr-cli watch-build $A2)..."
+    info "Waiting for Stage 3 builds ($A3R and $A3T)..."
     if [[ "$DRY_RUN" == 1 ]]; then
-        info "[dry-run] would run: copr-cli watch-build $A2"
+        info "[dry-run] would run: copr-cli watch-build $A3R $A3T"
     else
-        if copr-cli watch-build "$A2"; then
+        rc=0
+        copr-cli watch-build "$A3R" || rc=$?
+        copr-cli watch-build "$A3T" || rc=$?
+        if [[ $rc -eq 0 ]]; then
             info "All builds SUCCEEDED."
         else
-            die "Stage 2 build FAILED.  Check the COPR web UI."
+            die "One or more stage 3 builds FAILED.  Check the COPR web UI."
         fi
     fi
 fi

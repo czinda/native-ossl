@@ -5,3 +5,5 @@
 
 native-ossl-sys
 native-ossl
+ring-native-ossl
+rustls-native-ossl

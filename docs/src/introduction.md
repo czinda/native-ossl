@@ -70,6 +70,7 @@ native-ossl/              workspace root
 ├── native-ossl-sys/      raw FFI (bindgen output, unsafe only)
 ├── native-ossl/          safe Rust wrappers (public API)
 ├── ring-native-ossl/     ring-compatible API backed by native-ossl
+├── rustls-native-ossl/   rustls CryptoProvider backed by native-ossl
 └── examples/
     └── encrypt-demo/     hybrid RSA-OAEP + AES-256-GCM demo
 ```
@@ -80,3 +81,7 @@ implementation detail; callers never import it directly.
 `ring-native-ossl` provides a structural drop-in for the `ring` crate so that
 code written against ring's API can transparently switch to OpenSSL. See
 [ring API Compatibility](integrations/ring.md).
+
+`rustls-native-ossl` is a complete rustls `CryptoProvider` that routes all TLS
+cryptography through OpenSSL, replacing the default ring backend. See
+[rustls CryptoProvider](integrations/rustls.md).

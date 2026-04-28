@@ -29,6 +29,7 @@
 # Integrations
 
 - [ring API Compatibility](integrations/ring.md)
+- [rustls CryptoProvider](integrations/rustls.md)
 
 # Developer Guide
 

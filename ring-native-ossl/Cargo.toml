@@ -1,0 +1,13 @@
+[package]
+name        = "ring-native-ossl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A ring-compatible API backed by native-ossl (OpenSSL)"
+repository  = "https://codeberg.org/abbra/native-ossl"
+
+[dependencies]
+native-ossl.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,19 @@
+[package]
+name        = "rustls-native-ossl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A rustls CryptoProvider backed by native-ossl (OpenSSL)"
+repository  = "https://codeberg.org/abbra/native-ossl"
+
+[features]
+default = ["tls12"]
+tls12   = ["rustls/tls12"]
+
+[dependencies]
+native-ossl.workspace = true
+rustls = { workspace = true, features = ["std"] }
+rustls-pki-types.workspace = true
+
+[lints]
+workspace = true

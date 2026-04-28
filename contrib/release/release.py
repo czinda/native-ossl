@@ -630,26 +630,33 @@ def update_changelog(
         r"^##\s+\[" + re.escape(new_version) + r"\][^\n]*\n", re.MULTILINE
     )
 
+    _BUMP_ONLY = "Workspace version bump; no functional changes to this crate.\n"
+
     # Check for an existing [VERSION] section first.  If it is already present
     # and non-empty, leave it untouched — the author has written a human-friendly
     # summary and we must not overwrite it with auto-generated bullets.
-    # Only fill the body when the section exists but is completely empty
-    # (e.g. a placeholder added manually before the release).
+    # Fill the body when the section exists but is completely empty (e.g. a
+    # placeholder added manually before the release), using the auto-generated
+    # entries when available, or a standard version-bump note otherwise.
     if versioned_pat.search(text):
         m = versioned_pat.search(text)
         pos = m.end()
         nxt = text.find('\n## ', pos)
         existing_body = text[pos: nxt if nxt >= 0 else len(text)].strip()
-        if not existing_body and body:
-            new_text = _fill_section_body(text, versioned_pat, body)
+        if not existing_body:
+            fill = body or _BUMP_ONLY
+            new_text = _fill_section_body(text, versioned_pat, fill)
             if new_text != text:
                 path.write_text(new_text)
                 return "filled"
         return "up_to_date"
 
     if unreleased_pat.search(text):
-        if body:
-            text = _fill_section_body(text, unreleased_pat, body)
+        # Always fill the body before renaming: use git-derived entries when
+        # available, otherwise record that this is a workspace-only bump so
+        # that the renamed section is never left empty.
+        fill = body or _BUMP_ONLY
+        text = _fill_section_body(text, unreleased_pat, fill)
         # Rename [Unreleased] → [new_version] — today
         new_header = f"## [{new_version}] — {today}\n"
         text = unreleased_pat.sub(new_header, text, count=1)

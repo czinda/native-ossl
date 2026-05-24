@@ -164,8 +164,13 @@ unsafe impl Send for X509 {}
 unsafe impl Sync for X509 {}
 
 impl Clone for X509 {
+    /// # Panics
+    ///
+    /// Panics if `X509_up_ref` fails (OpenSSL internal error; practically impossible).
     fn clone(&self) -> Self {
-        unsafe { sys::X509_up_ref(self.ptr) };
+        // SAFETY: self.ptr is a valid, non-null X509*.
+        let rc = unsafe { sys::X509_up_ref(self.ptr) };
+        assert_eq!(rc, 1, "X509_up_ref failed");
         X509 { ptr: self.ptr }
     }
 }
@@ -731,7 +736,10 @@ impl X509 {
                     let rid = unsafe { gn_ref.d.registeredID };
                     if !rid.is_null() {
                         let dup = unsafe { sys::OBJ_dup(rid) };
-                        if !dup.is_null() {
+                        if dup.is_null() {
+                            log::warn!("subject_alt_names: OBJ_dup failed for RegisteredId SAN; entry skipped");
+                            let _ = ErrorStack::drain();
+                        } else {
                             names.push(GeneralName::RegisteredId(unsafe { Oid::from_ptr(dup) }));
                         }
                     }
@@ -743,7 +751,10 @@ impl X509 {
                         let other_ref = unsafe { &*other };
                         if !other_ref.type_id.is_null() {
                             let oid_dup = unsafe { sys::OBJ_dup(other_ref.type_id) };
-                            if !oid_dup.is_null() {
+                            if oid_dup.is_null() {
+                                log::warn!("subject_alt_names: OBJ_dup failed for OtherName type_id SAN; entry skipped");
+                                let _ = ErrorStack::drain();
+                            } else {
                                 let value = unsafe { i2d_asn1_type_to_vec(other_ref.value) };
                                 names.push(GeneralName::OtherName {
                                     type_id: unsafe { Oid::from_ptr(oid_dup) },
@@ -776,6 +787,15 @@ impl X509 {
 pub struct X509Name<'cert> {
     ptr: *mut sys::X509_NAME,
     _owner: PhantomData<&'cert X509>,
+}
+
+impl std::fmt::Debug for X509Name<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.to_oneline() {
+            Some(s) => f.debug_tuple("X509Name").field(&s).finish(),
+            None => f.debug_struct("X509Name").finish_non_exhaustive(),
+        }
+    }
 }
 
 impl X509Name<'_> {
@@ -845,6 +865,38 @@ impl X509Name<'_> {
         }
         String::from_utf8(bio.into_vec()).ok()
     }
+
+    /// Encode this distinguished name as DER.
+    ///
+    /// Returns the full `SEQUENCE { … }` encoding (tag + length + contents).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`ErrorStack`] if OpenSSL fails to encode the name (e.g.,
+    /// the name contains an unencodable string type or OpenSSL reports an
+    /// internal error).
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn to_der(&self) -> Result<Vec<u8>, ErrorStack> {
+        // SAFETY: self.ptr is a valid X509_NAME*; null_mut() instructs
+        // i2d_X509_NAME to return the required length without writing bytes.
+        let len = unsafe { sys::i2d_X509_NAME(self.ptr, std::ptr::null_mut()) };
+        if len < 0 {
+            return Err(ErrorStack::drain());
+        }
+        let mut buf = vec![0u8; len as usize];
+        let mut ptr = buf.as_mut_ptr();
+        // SAFETY: self.ptr is valid; ptr points into buf which is `len` bytes.
+        // i2d_X509_NAME advances *ptr past the written bytes.
+        let written = unsafe { sys::i2d_X509_NAME(self.ptr, std::ptr::addr_of_mut!(ptr)) };
+        if written < 0 || written as usize > buf.len() {
+            // Negative: OpenSSL error. Greater than buf.len(): the second call
+            // wrote more bytes than the first declared (shouldn't happen with a
+            // single-threaded X509_NAME, but must be checked before truncate).
+            return Err(ErrorStack::drain());
+        }
+        buf.truncate(written as usize);
+        Ok(buf)
+    }
 }
 
 // ── X509NameEntry — one RDN component ────────────────────────────────────────
@@ -853,6 +905,14 @@ impl X509Name<'_> {
 pub struct X509NameEntry<'name> {
     ptr: *mut sys::X509_NAME_ENTRY,
     _owner: PhantomData<&'name ()>,
+}
+
+impl std::fmt::Debug for X509NameEntry<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("X509NameEntry")
+            .field("nid", &self.nid())
+            .finish_non_exhaustive()
+    }
 }
 
 impl X509NameEntry<'_> {
@@ -883,6 +943,15 @@ impl X509NameEntry<'_> {
 pub struct X509Extension<'cert> {
     ptr: *mut sys::X509_EXTENSION,
     _owner: PhantomData<&'cert X509>,
+}
+
+impl std::fmt::Debug for X509Extension<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("X509Extension")
+            .field("nid", &self.nid())
+            .field("critical", &self.is_critical())
+            .finish_non_exhaustive()
+    }
 }
 
 impl X509Extension<'_> {
@@ -921,6 +990,12 @@ impl X509Extension<'_> {
 /// Pass to [`X509Builder::set_subject_name`] / [`X509Builder::set_issuer_name`].
 pub struct X509NameOwned {
     ptr: *mut sys::X509_NAME,
+}
+
+impl std::fmt::Debug for X509NameOwned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("X509NameOwned").finish_non_exhaustive()
+    }
 }
 
 impl X509NameOwned {
@@ -992,6 +1067,12 @@ impl Drop for X509NameOwned {
 /// ```
 pub struct X509Builder {
     ptr: *mut sys::X509,
+}
+
+impl std::fmt::Debug for X509Builder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("X509Builder").finish_non_exhaustive()
+    }
 }
 
 impl X509Builder {
@@ -1127,12 +1208,23 @@ pub struct X509Store {
     ptr: *mut sys::X509_STORE,
 }
 
+// SAFETY: OpenSSL 3.0.7+ manages X509_STORE with an internal reference count
+// protected by its own locks.  After construction all mutation methods take
+// &mut self, so the borrow checker prevents concurrent mutation.  Concurrent
+// reads via &X509Store (enabled by Sync) are safe because any internal cache
+// updates performed by X509_verify_cert are serialised by OpenSSL's internal
+// CRYPTO_RWLOCK; no unsynchronised data races can occur.
 unsafe impl Send for X509Store {}
 unsafe impl Sync for X509Store {}
 
 impl Clone for X509Store {
+    /// # Panics
+    ///
+    /// Panics if `X509_STORE_up_ref` fails (OpenSSL internal error; practically impossible).
     fn clone(&self) -> Self {
-        unsafe { sys::X509_STORE_up_ref(self.ptr) };
+        // SAFETY: self.ptr is a valid, non-null X509_STORE*.
+        let rc = unsafe { sys::X509_STORE_up_ref(self.ptr) };
+        assert_eq!(rc, 1, "X509_STORE_up_ref failed");
         X509Store { ptr: self.ptr }
     }
 }
@@ -1201,21 +1293,71 @@ impl X509Store {
 
 /// A chain-verification context (`X509_STORE_CTX*`).
 ///
-/// Create with [`X509StoreCtx::new`], initialise with [`X509StoreCtx::init`],
-/// then call [`X509StoreCtx::verify`].
+/// Create with [`X509StoreCtx::new`], initialise with [`X509StoreCtx::init`] or
+/// [`X509StoreCtx::init_with_chain`], then call [`X509StoreCtx::verify`].
+///
+// FIXME: `X509StoreCtx` stores raw pointers to the `X509Store` and `X509`
+// passed to `init`/`init_with_chain` without binding their lifetimes through
+// the type system.  This means the borrow checker cannot prevent use-after-free
+// if those values are dropped while the context is still live.  The fix is to
+// add a lifetime parameter (`X509StoreCtx<'a>`) so the struct cannot outlive
+// its borrowed arguments — but that is a semver-breaking API change.
+// Scheduled for the next semver-bump release.
 pub struct X509StoreCtx {
     ptr: *mut sys::X509_STORE_CTX,
+    /// Untrusted intermediate chain built by `init_with_chain`; freed on drop.
+    untrusted: Option<*mut sys::stack_st_X509>,
 }
 
 impl Drop for X509StoreCtx {
     fn drop(&mut self) {
+        // SAFETY: self.ptr is a valid X509_STORE_CTX*. X509_STORE_CTX_free
+        // calls X509_STORE_CTX_cleanup internally (frees the verified chain and
+        // param) but does NOT free the borrowed untrusted pointer — that is the
+        // Rust side's responsibility and is freed below.
         unsafe { sys::X509_STORE_CTX_free(self.ptr) };
+        if let Some(stack) = self.untrusted.take() {
+            // SAFETY: stack was built by build_x509_stack_for_ctx and is
+            // exclusively owned by self.  It is safe to free after
+            // X509_STORE_CTX_free because OpenSSL only borrows the pointer.
+            unsafe {
+                sys::OPENSSL_sk_pop_free(stack.cast::<sys::OPENSSL_STACK>(), Some(free_x509_cb));
+            }
+        }
     }
 }
 
+// SAFETY: X509StoreCtx owns its X509_STORE_CTX* exclusively (the pointer is
+// not reference-counted) and the optional untrusted STACK_OF(X509) is also
+// exclusively owned.  All methods take &mut self, preventing shared concurrent
+// access.  Sync is intentionally NOT implemented; Send-only permits transferring
+// exclusive ownership to another thread without allowing simultaneous sharing.
 unsafe impl Send for X509StoreCtx {}
 
 impl X509StoreCtx {
+    /// Free any previously-built untrusted chain and clear the ctx pointer.
+    ///
+    /// Called at the top of `init` and `init_with_chain` when re-initialising
+    /// an already-used context so the old stack is not leaked.
+    fn free_old_untrusted(&mut self) {
+        if let Some(old_stack) = self.untrusted.take() {
+            // SAFETY: old_stack was built by build_x509_stack_for_ctx and is
+            // exclusively owned by self.  free_x509_cb decrements the ref-count
+            // taken by X509_up_ref for each certificate in the stack.
+            unsafe {
+                sys::OPENSSL_sk_pop_free(
+                    old_stack.cast::<sys::OPENSSL_STACK>(),
+                    Some(free_x509_cb),
+                );
+            }
+            // Clear ctx->untrusted immediately so the X509_STORE_CTX never
+            // holds a dangling pointer, even if the caller returns before the
+            // next X509_STORE_CTX_init call.
+            // SAFETY: self.ptr is a valid X509_STORE_CTX*.
+            unsafe { sys::X509_STORE_CTX_set0_untrusted(self.ptr, std::ptr::null_mut()) };
+        }
+    }
+
     /// Allocate a new, uninitialised verification context.
     ///
     /// # Errors
@@ -1224,15 +1366,29 @@ impl X509StoreCtx {
         if ptr.is_null() {
             return Err(ErrorStack::drain());
         }
-        Ok(X509StoreCtx { ptr })
+        Ok(X509StoreCtx {
+            ptr,
+            untrusted: None,
+        })
     }
 
     /// Initialise the context for verifying `cert` against `store`.
     ///
     /// Call this before [`Self::verify`].
     ///
+    /// **Lifetime requirement:** `store` and `cert` must remain alive until this
+    /// context is dropped or re-initialised.  OpenSSL stores their raw pointers
+    /// internally and accesses them during [`Self::verify`].  The borrow checker
+    /// cannot enforce this invariant; it is the caller's responsibility.
+    ///
     /// # Errors
     pub fn init(&mut self, store: &X509Store, cert: &X509) -> Result<(), ErrorStack> {
+        // Free any previously built untrusted chain so that re-initialising
+        // without a chain does not hold stale intermediate references.
+        self.free_old_untrusted();
+        // SAFETY: self.ptr is a valid X509_STORE_CTX*, store.ptr is a valid
+        // X509_STORE*, cert.ptr is a valid X509*.  X509_STORE_CTX_init does not
+        // take ownership of any argument.
         let rc = unsafe {
             sys::X509_STORE_CTX_init(self.ptr, store.ptr, cert.ptr, std::ptr::null_mut())
         };
@@ -1242,12 +1398,163 @@ impl X509StoreCtx {
         Ok(())
     }
 
+    /// Initialise the context for verifying `cert` against `store`, with
+    /// `chain` supplied as untrusted intermediate certificates.
+    ///
+    /// OpenSSL keeps a reference to the untrusted chain until the context is
+    /// freed; this method stores the chain internally and releases it on drop.
+    ///
+    /// **Lifetime requirement:** `store` and `cert` must remain alive until this
+    /// context is dropped or re-initialised.  OpenSSL stores their raw pointers
+    /// internally.  The borrow checker cannot enforce this invariant; it is the
+    /// caller's responsibility.  The individual certificates in `chain` are
+    /// ref-counted via `X509_up_ref` and do not need to outlive this call.
+    ///
+    /// # Errors
+    pub fn init_with_chain(
+        &mut self,
+        store: &X509Store,
+        cert: &X509,
+        chain: &[X509],
+    ) -> Result<(), ErrorStack> {
+        // Free any previously built untrusted chain before re-initializing so
+        // that double-calls do not leak the old STACK_OF(X509).
+        self.free_old_untrusted();
+
+        // When there are no intermediate certificates, pass NULL directly to
+        // X509_STORE_CTX_init — X509_verify_cert accepts NULL for the untrusted
+        // chain — avoiding an unnecessary OPENSSL_sk_new_null() allocation.
+        if chain.is_empty() {
+            // SAFETY: self.ptr, store.ptr, cert.ptr are valid non-null pointers.
+            // NULL is a valid value for the untrusted chain argument.
+            let rc = unsafe {
+                sys::X509_STORE_CTX_init(self.ptr, store.ptr, cert.ptr, std::ptr::null_mut())
+            };
+            if rc != 1 {
+                return Err(ErrorStack::drain());
+            }
+            // self.untrusted remains None — nothing to free in drop.
+            return Ok(());
+        }
+
+        let stack = build_x509_stack_for_ctx(chain)?;
+        // SAFETY: self.ptr is a valid X509_STORE_CTX*, store.ptr is a valid
+        // X509_STORE*, cert.ptr is a valid X509*, stack is a valid
+        // STACK_OF(X509)*.  X509_STORE_CTX_init does not take ownership of
+        // any argument; the stack is kept alive in self.untrusted and freed in
+        // Drop.
+        let rc = unsafe { sys::X509_STORE_CTX_init(self.ptr, store.ptr, cert.ptr, stack) };
+        if rc != 1 {
+            // Free the stack we just built before returning the error.
+            // SAFETY: same as above; stack was built moments ago and nothing
+            // else holds a reference to it.
+            unsafe {
+                sys::OPENSSL_sk_pop_free(stack.cast::<sys::OPENSSL_STACK>(), Some(free_x509_cb));
+            }
+            return Err(ErrorStack::drain());
+        }
+        self.untrusted = Some(stack);
+        Ok(())
+    }
+
+    /// Set the reference time for certificate validity checks.
+    ///
+    /// Pinning the verification time to a known value makes validation
+    /// deterministic and independent of the system clock.  Must be called
+    /// after [`Self::init`] or [`Self::init_with_chain`].
+    ///
+    /// Returns `Err` if called before the context is initialised.
+    ///
+    /// # Errors
+    #[allow(clippy::cast_possible_wrap)] // time_t is i64 on 64-bit; valid cert timestamps never wrap
+    pub fn set_time(&mut self, time_secs: u64) -> Result<(), ErrorStack> {
+        // SAFETY: X509_STORE_CTX_get0_param returns a borrowed pointer valid
+        // for the lifetime of self — do not free.
+        let param = unsafe { sys::X509_STORE_CTX_get0_param(self.ptr) };
+        if param.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        // SAFETY: param is non-null and valid for the lifetime of self.
+        // `time_secs as _` casts u64 → time_t (c_long = i64 on 64-bit targets).
+        // Valid X.509 timestamps fit well within i64::MAX (~year 292 billion),
+        // so no wrap occurs.  32-bit targets (where time_t = i32) are not
+        // supported by this crate.  X509_VERIFY_PARAM_set_time is a void
+        // function and does not store time_secs past the call frame.
+        debug_assert!(
+            i64::try_from(time_secs).is_ok(),
+            "time_secs {time_secs} exceeds i64::MAX; would wrap to a negative time_t",
+        );
+        unsafe { sys::X509_VERIFY_PARAM_set_time(param, time_secs as _) };
+        Ok(())
+    }
+
+    /// Set the expected DNS hostname for OpenSSL's built-in SAN/CN hostname check.
+    ///
+    /// Must be called after [`Self::init`] or [`Self::init_with_chain`].
+    ///
+    /// Returns `Err` if called before the context is initialised.
+    ///
+    /// # Errors
+    pub fn set_host(&mut self, hostname: &str) -> Result<(), ErrorStack> {
+        let cstr = std::ffi::CString::new(hostname).map_err(|_| ErrorStack::drain())?;
+        // SAFETY: X509_STORE_CTX_get0_param returns a borrowed pointer — do not free.
+        let param = unsafe { sys::X509_STORE_CTX_get0_param(self.ptr) };
+        if param.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        // SAFETY: param is non-null (checked above); cstr is a valid
+        // NUL-terminated string for the duration of this call.
+        // X509_VERIFY_PARAM_set1_host copies the hostname, so cstr need not
+        // outlive the call.
+        let rc = unsafe { sys::X509_VERIFY_PARAM_set1_host(param, cstr.as_ptr(), 0) };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+
+    /// Set the expected IP address for OpenSSL's built-in `SubjectAltName` IP check.
+    ///
+    /// `ip` must be a printable IPv4 or IPv6 address string (e.g. `"192.0.2.1"`
+    /// or `"2001:db8::1"`).  Must be called after [`Self::init`] or
+    /// [`Self::init_with_chain`].
+    ///
+    /// Returns `Err` if called before the context is initialised.
+    ///
+    /// # Errors
+    pub fn set_ip(&mut self, ip: &str) -> Result<(), ErrorStack> {
+        let cstr = std::ffi::CString::new(ip).map_err(|_| ErrorStack::drain())?;
+        // SAFETY: X509_STORE_CTX_get0_param returns a borrowed pointer — do not free.
+        let param = unsafe { sys::X509_STORE_CTX_get0_param(self.ptr) };
+        if param.is_null() {
+            return Err(ErrorStack::drain());
+        }
+        // SAFETY: param is non-null (checked above); cstr is a valid
+        // NUL-terminated string for the duration of this call.
+        // X509_VERIFY_PARAM_set1_ip_asc copies the IP string, so cstr need not
+        // outlive the call.
+        let rc = unsafe { sys::X509_VERIFY_PARAM_set1_ip_asc(param, cstr.as_ptr()) };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+
     /// Verify the certificate chain.
+    ///
+    /// Must be called after [`Self::init`] or [`Self::init_with_chain`].
     ///
     /// Returns `Ok(true)` if the chain is valid, `Ok(false)` if not (call
     /// [`Self::error`] to retrieve the error code), or `Err` on a fatal error.
     ///
+    /// If called before `init` / `init_with_chain`, OpenSSL sets
+    /// `X509_V_ERR_INVALID_CALL` and this method returns `Err`.
+    ///
     /// # Errors
+    ///
+    /// Returns an [`ErrorStack`] on a fatal OpenSSL error (distinct from
+    /// a verification failure, which is indicated by `Ok(false)`).
+    /// Also returns `Err` when the context has not been initialised.
     pub fn verify(&mut self) -> Result<bool, ErrorStack> {
         match unsafe { sys::X509_verify_cert(self.ptr) } {
             1 => Ok(true),
@@ -1269,6 +1576,11 @@ impl X509StoreCtx {
     ///
     /// Only meaningful after a successful [`Self::verify`].  Returns an empty
     /// `Vec` if the chain is not available.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `X509_up_ref` fails (OpenSSL internal error; practically
+    /// impossible in normal operation).
     #[must_use]
     // i < n where n came from OPENSSL_sk_num (i32), so the i as i32 cast is safe.
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
@@ -1288,7 +1600,9 @@ impl X509StoreCtx {
             }
             // up_ref so each X509 in the Vec has its own reference.
             let cert_ptr = raw.cast::<sys::X509>();
-            unsafe { sys::X509_up_ref(cert_ptr) };
+            // SAFETY: cert_ptr is a valid non-null X509* from the verified chain.
+            let up_rc = unsafe { sys::X509_up_ref(cert_ptr) };
+            assert_eq!(up_rc, 1, "X509_up_ref failed: OpenSSL internal error");
             out.push(X509 { ptr: cert_ptr });
         }
         out
@@ -1304,12 +1618,19 @@ pub struct X509Crl {
     ptr: *mut sys::X509_CRL,
 }
 
+// SAFETY: `X509_CRL*` is reference-counted by OpenSSL; all methods take `&self`
+// or `&mut self`, providing the necessary mutual exclusion.
 unsafe impl Send for X509Crl {}
 unsafe impl Sync for X509Crl {}
 
 impl Clone for X509Crl {
+    /// # Panics
+    ///
+    /// Panics if `X509_CRL_up_ref` fails (OpenSSL internal error; practically impossible).
     fn clone(&self) -> Self {
-        unsafe { sys::X509_CRL_up_ref(self.ptr) };
+        // SAFETY: self.ptr is a valid, non-null X509_CRL*.
+        let rc = unsafe { sys::X509_CRL_up_ref(self.ptr) };
+        assert_eq!(rc, 1, "X509_CRL_up_ref failed");
         X509Crl { ptr: self.ptr }
     }
 }
@@ -1596,22 +1917,85 @@ fn asn1_time_to_str(t: *const sys::ASN1_TIME) -> Option<String> {
     String::from_utf8(bio.into_vec()).ok()
 }
 
-/// Extract the raw data bytes from an `ASN1_STRING*`.
+/// Free callback for `OPENSSL_sk_pop_free` when elements are `ASN1_OBJECT*`.
 ///
 /// # Safety
 ///
-/// `asn1` must be a valid, non-null pointer for at least the duration of
-/// lifetime `'a`.  The caller is responsible for ensuring the returned slice
-/// does not outlive the owning ASN1 object.  Call sites bind the true lifetime
-/// through their own `&self` borrow and `PhantomData` fields.
-/// Free callback for `OPENSSL_sk_pop_free` when elements are `ASN1_OBJECT*`.
+/// `p` must be a valid, non-null `ASN1_OBJECT*`.  Intended for use only as
+/// a callback to `OPENSSL_sk_pop_free`; do not call directly.
 unsafe extern "C" fn free_asn1_object(p: *mut std::os::raw::c_void) {
+    // SAFETY: p is a valid ASN1_OBJECT* per the OPENSSL_sk_pop_free contract.
     unsafe { sys::ASN1_OBJECT_free(p.cast()) }
 }
 
 /// Free callback for `OPENSSL_sk_pop_free` when elements are `GENERAL_NAME*`.
+///
+/// # Safety
+///
+/// `p` must be a valid, non-null `GENERAL_NAME*`.  Intended for use only as
+/// a callback to `OPENSSL_sk_pop_free`; do not call directly.
 unsafe extern "C" fn free_general_name(p: *mut std::os::raw::c_void) {
+    // SAFETY: p is a valid GENERAL_NAME* per the OPENSSL_sk_pop_free contract.
     unsafe { sys::GENERAL_NAME_free(p.cast()) }
+}
+
+/// Free callback for `OPENSSL_sk_pop_free` when elements are `X509*`.
+///
+/// # Safety
+///
+/// `p` must be a valid, non-null `X509*` whose reference count was incremented
+/// by `X509_up_ref` before being pushed to the stack.  Intended for use only
+/// as a callback to `OPENSSL_sk_pop_free`; do not call directly.
+unsafe extern "C" fn free_x509_cb(p: *mut std::os::raw::c_void) {
+    // SAFETY: p is a valid X509* per the OPENSSL_sk_pop_free contract.
+    unsafe { sys::X509_free(p.cast()) }
+}
+
+/// Build a `STACK_OF(X509)` from a slice of [`X509`] for use as an untrusted
+/// intermediate chain in [`X509StoreCtx::init_with_chain`].
+///
+/// Each certificate's reference count is incremented so the stack holds an
+/// independent reference.  The caller must free the stack with
+/// `OPENSSL_sk_pop_free(..., free_x509_cb)` when done.
+fn build_x509_stack_for_ctx(certs: &[X509]) -> Result<*mut sys::stack_st_X509, ErrorStack> {
+    // SAFETY: OPENSSL_sk_new_null allocates an empty stack; the returned
+    // pointer is null only on allocation failure.
+    let raw = unsafe { sys::OPENSSL_sk_new_null() };
+    if raw.is_null() {
+        return Err(ErrorStack::drain());
+    }
+    for cert in certs {
+        // SAFETY: cert.ptr is a valid X509*; X509_up_ref increments the
+        // reference count so the stack holds an independent reference.
+        let up_rc = unsafe { sys::X509_up_ref(cert.ptr) };
+        if up_rc != 1 {
+            // Refcount overflow — practically impossible, but must not be
+            // silently ignored in unsafe code.
+            // SAFETY: raw is non-null; free_x509_cb calls X509_free on each
+            // element, undoing the X509_up_ref taken for each successfully
+            // pushed cert.  OPENSSL_sk_pop_free frees the stack itself.
+            unsafe { sys::OPENSSL_sk_pop_free(raw, Some(free_x509_cb)) };
+            return Err(ErrorStack::drain());
+        }
+        // SAFETY: raw is a valid OPENSSL_STACK*, cert.ptr is a valid X509*.
+        let rc = unsafe { sys::OPENSSL_sk_push(raw, cert.ptr.cast::<std::ffi::c_void>()) };
+        if rc == 0 {
+            // Push failed. OPENSSL_sk_push is atomic — either the pointer is
+            // added or the stack is left unchanged — so cert.ptr was NEVER
+            // inserted.  X509_free undoes only the up-ref taken immediately
+            // above; we must NOT call X509_free again for entries already in
+            // the stack (OPENSSL_sk_pop_free handles those).
+            // SAFETY: cert.ptr is valid; the up-ref taken above is the only
+            // extra reference, so X509_free decrements it back to baseline.
+            unsafe { sys::X509_free(cert.ptr) };
+            // SAFETY: raw is non-null; free_x509_cb calls X509_free on each
+            // element, undoing the X509_up_ref taken for each successfully
+            // pushed cert.  OPENSSL_sk_pop_free frees the stack itself.
+            unsafe { sys::OPENSSL_sk_pop_free(raw, Some(free_x509_cb)) };
+            return Err(ErrorStack::drain());
+        }
+    }
+    Ok(raw.cast::<sys::stack_st_X509>())
 }
 
 /// Serialize an `ASN1_TYPE*` to a DER byte vector.
@@ -1622,20 +2006,47 @@ unsafe fn i2d_asn1_type_to_vec(typ: *mut sys::ASN1_TYPE) -> Vec<u8> {
     }
     let len = unsafe { sys::i2d_ASN1_TYPE(typ, std::ptr::null_mut()) };
     let Ok(len_usize) = usize::try_from(len) else {
+        log::warn!(
+            "i2d_asn1_type_to_vec: i2d_ASN1_TYPE length query failed (rc={len}); \
+             OtherName value will be empty",
+        );
+        let _ = ErrorStack::drain();
         return Vec::new();
     };
     let mut buf = vec![0u8; len_usize];
     let mut ptr = buf.as_mut_ptr();
     let written = unsafe { sys::i2d_ASN1_TYPE(typ, std::ptr::addr_of_mut!(ptr)) };
     let Ok(written_usize) = usize::try_from(written) else {
+        log::warn!(
+            "i2d_asn1_type_to_vec: i2d_ASN1_TYPE encode failed (rc={written}); \
+             OtherName value will be empty",
+        );
+        let _ = ErrorStack::drain();
         return Vec::new();
     };
     buf.truncate(written_usize);
     buf
 }
 
+/// Extract the raw data bytes from an `ASN1_STRING*`.
+///
+/// # Safety
+///
+/// `asn1` must be a valid, non-null pointer for at least the duration of
+/// lifetime `'a`.  The caller is responsible for ensuring the returned slice
+/// does not outlive the owning ASN1 object.  Call sites bind the true lifetime
+/// through their own `&self` borrow and `PhantomData` fields.
 unsafe fn asn1_string_data<'a>(asn1: *const sys::ASN1_STRING) -> &'a [u8] {
-    let len = usize::try_from(sys::ASN1_STRING_length(asn1)).unwrap_or(0);
+    let raw_len = sys::ASN1_STRING_length(asn1);
+    // A negative length indicates a malformed or uninitialised ASN1_STRING.
+    // Log at warn level so this is visible in release builds too, not only
+    // when debug_assert fires.
+    if raw_len < 0 {
+        log::warn!(
+            "asn1_string_data: ASN1_STRING_length returned {raw_len}; returning empty slice"
+        );
+    }
+    let len = usize::try_from(raw_len).unwrap_or(0);
     let ptr = sys::ASN1_STRING_get0_data(asn1);
     if ptr.is_null() || len == 0 {
         return &[];
@@ -2353,5 +2764,304 @@ ckBleGFtcGxlLmNvbTAKBggqhkjOPQQDAgNIADBFAiANTbn0J+j4dpkFxb0JKRoF\n\
         let cert = make_plain_cert();
         let sans = cert.subject_alt_names().unwrap();
         assert!(sans.is_empty(), "plain cert has no subjectAltName");
+    }
+
+    // ── X509StoreCtx::set_time / set_host / set_ip tests ─────────────────────
+    //
+    // make_ku_eku_san_cert() has fixed validity [2026-04-25, 2036-04-22]:
+    //   - timestamp 1_800_000_000 ≈ 2027-01-15 — within validity
+    //   - timestamp 1_735_689_600 = 2025-01-01 — before notBefore
+    //   - timestamp 2_200_000_000 ≈ 2039-09-18 — after notAfter
+    // SANs: DNS:example.com, DNS:*.example.org, IP:127.0.0.1, email:user@example.com
+
+    #[test]
+    fn set_time_within_validity_passes() {
+        let cert = make_ku_eku_san_cert();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        ctx.set_time(1_800_000_000).unwrap();
+        assert!(
+            ctx.verify().unwrap(),
+            "cert should be valid within its validity window"
+        );
+    }
+
+    #[test]
+    fn set_time_before_not_before_fails() {
+        let cert = make_ku_eku_san_cert();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        ctx.set_time(1_735_689_600).unwrap(); // 2025-01-01, before notBefore 2026-04-25
+        assert!(
+            !ctx.verify().unwrap(),
+            "cert should fail when verifying before notBefore"
+        );
+        assert_ne!(ctx.error(), 0, "error code must be set");
+    }
+
+    #[test]
+    fn set_time_after_not_after_fails() {
+        let cert = make_ku_eku_san_cert();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        ctx.set_time(2_200_000_000).unwrap(); // 2039-09-18, after notAfter 2036-04-22
+        assert!(
+            !ctx.verify().unwrap(),
+            "cert should fail when verifying after notAfter"
+        );
+        assert_ne!(ctx.error(), 0, "error code must be set");
+    }
+
+    #[test]
+    fn set_host_matching_dns_passes() {
+        let cert = make_ku_eku_san_cert();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        ctx.set_time(1_800_000_000).unwrap();
+        ctx.set_host("example.com").unwrap();
+        assert!(ctx.verify().unwrap(), "example.com DNS SAN should match");
+    }
+
+    #[test]
+    fn set_host_matching_wildcard_passes() {
+        let cert = make_ku_eku_san_cert();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        ctx.set_time(1_800_000_000).unwrap();
+        ctx.set_host("foo.example.org").unwrap();
+        assert!(
+            ctx.verify().unwrap(),
+            "foo.example.org should match *.example.org wildcard"
+        );
+    }
+
+    #[test]
+    fn set_host_non_matching_fails() {
+        let cert = make_ku_eku_san_cert();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        ctx.set_time(1_800_000_000).unwrap();
+        ctx.set_host("notexample.com").unwrap();
+        assert!(
+            !ctx.verify().unwrap(),
+            "notexample.com should not match any SAN"
+        );
+    }
+
+    #[test]
+    fn set_ip_matching_passes() {
+        let cert = make_ku_eku_san_cert();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        ctx.set_time(1_800_000_000).unwrap();
+        ctx.set_ip("127.0.0.1").unwrap();
+        assert!(ctx.verify().unwrap(), "127.0.0.1 IP SAN should match");
+    }
+
+    #[test]
+    fn set_ip_non_matching_fails() {
+        let cert = make_ku_eku_san_cert();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        ctx.set_time(1_800_000_000).unwrap();
+        ctx.set_ip("10.0.0.1").unwrap();
+        assert!(
+            !ctx.verify().unwrap(),
+            "10.0.0.1 is not listed in the cert's IP SANs"
+        );
+    }
+
+    // A self-signed P-256 cert with SANs: IP:::1 (IPv6) and IP:127.0.0.1.
+    // Valid 2026-05-24 → 2036-05-21. Use timestamp 1_800_000_000 (≈2027-01-15).
+    // If tests start failing with Expired, regenerate (cert expires 2036-05-21).
+    const IPV6_SAN_CERT_PEM: &[u8] = b"-----BEGIN CERTIFICATE-----\n\
+MIIBoDCCAUagAwIBAgIULmBzwGVGt772/aVlAKiXf1rmh0UwCgYIKoZIzj0EAwIw\n\
+FDESMBAGA1UEAwwJdGVzdC1pcHY2MB4XDTI2MDUyNDA3MjA1M1oXDTM2MDUyMTA3\n\
+MjA1M1owFDESMBAGA1UEAwwJdGVzdC1pcHY2MFkwEwYHKoZIzj0CAQYIKoZIzj0D\n\
+AQcDQgAEGmmLFrYHX6pidi0ocopv291+VSehfBm59MI5DKLc99Uv4MrgwADIWE2y\n\
+SbHgLCILEi6sbtfp2pWRnKTrRg8Li6N2MHQwHQYDVR0OBBYEFNBi2gYoXTXcN+YA\n\
+MOdF5enn7KAmMB8GA1UdIwQYMBaAFNBi2gYoXTXcN+YAMOdF5enn7KAmMA8GA1Ud\n\
+EwEB/wQFMAMBAf8wIQYDVR0RBBowGIcQAAAAAAAAAAAAAAAAAAAAAYcEfwAAATAK\n\
+BggqhkjOPQQDAgNIADBFAiACwgtWTk9XRkfn6rJXNz9JrNrF0NHA1gReGKgK7NA/\n\
+kQIhAJMEiXauuyLtybgoIcdgIT7Fuo9qLBax1oF1aZFgwJY5\n\
+-----END CERTIFICATE-----\n";
+
+    // ── IPv6 IP-SAN tests ──────────────────────────────────────────────────────
+
+    #[test]
+    fn set_ip_ipv6_matching_passes() {
+        let cert = X509::from_pem(IPV6_SAN_CERT_PEM).unwrap();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        ctx.set_time(1_800_000_000).unwrap();
+        ctx.set_ip("::1").unwrap();
+        assert!(ctx.verify().unwrap(), "::1 IPv6 IP SAN should match");
+    }
+
+    #[test]
+    fn set_ip_ipv6_non_matching_fails() {
+        let cert = X509::from_pem(IPV6_SAN_CERT_PEM).unwrap();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        ctx.set_time(1_800_000_000).unwrap();
+        ctx.set_ip("::2").unwrap();
+        assert!(
+            !ctx.verify().unwrap(),
+            "::2 is not listed in the cert's IPv6 SANs"
+        );
+    }
+
+    // ── NUL-byte rejection in set_host / set_ip ───────────────────────────────
+
+    #[test]
+    fn set_host_with_null_byte_returns_err() {
+        let cert = make_ku_eku_san_cert();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        // CString::new rejects embedded NUL bytes — set_host must propagate the error.
+        assert!(
+            ctx.set_host("example.com\x00evil.com").is_err(),
+            "embedded NUL byte in hostname must return Err",
+        );
+    }
+
+    #[test]
+    fn set_ip_with_null_byte_returns_err() {
+        let cert = make_ku_eku_san_cert();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+        let mut ctx = X509StoreCtx::new().unwrap();
+        ctx.init(&store, &cert).unwrap();
+        // CString::new rejects embedded NUL bytes — set_ip must propagate the error.
+        assert!(
+            ctx.set_ip("127.0.0.1\x00evil.com").is_err(),
+            "embedded NUL byte in IP string must return Err",
+        );
+    }
+
+    // ── X509Name::to_der direct unit test ────────────────────────────────────
+
+    #[test]
+    fn subject_name_to_der_produces_sequence_der() {
+        let cert = make_ku_eku_san_cert();
+        let name = cert.subject_name();
+        let der = name.to_der().unwrap();
+        assert!(der.len() >= 2, "DER must have at least tag + length byte");
+        // A DER-encoded distinguished name is always wrapped in a SEQUENCE (tag 0x30).
+        assert_eq!(
+            der[0], 0x30,
+            "DER-encoded DN must start with SEQUENCE tag 0x30"
+        );
+        // For short-form lengths (≤ 127 bytes), der[1] is the content length;
+        // it must equal der.len() - 2 (tag + length byte already consumed).
+        if der[1] <= 0x7f {
+            assert_eq!(
+                der[1] as usize,
+                der.len() - 2,
+                "short-form length byte must equal content length",
+            );
+        }
+    }
+
+    // ── X509StoreCtx uninitialised-state behaviour ────────────────────────────
+
+    #[test]
+    fn store_ctx_verify_before_init_returns_err() {
+        let mut ctx = X509StoreCtx::new().unwrap();
+        // X509_verify_cert on an uninitialised context sets X509_V_ERR_INVALID_CALL
+        // and returns -1, which our verify() maps to Err.
+        assert!(
+            ctx.verify().is_err(),
+            "verify() before init must return Err (OpenSSL X509_V_ERR_INVALID_CALL)",
+        );
+    }
+
+    #[test]
+    fn store_ctx_set_time_before_init_returns_err() {
+        let mut ctx = X509StoreCtx::new().unwrap();
+        // X509_STORE_CTX_get0_param returns NULL before init, so set_time returns Err.
+        assert!(
+            ctx.set_time(0).is_err(),
+            "set_time() before init must return Err (null verify param)",
+        );
+    }
+
+    #[test]
+    fn store_ctx_set_host_before_init_returns_err() {
+        let mut ctx = X509StoreCtx::new().unwrap();
+        assert!(
+            ctx.set_host("example.com").is_err(),
+            "set_host() before init must return Err (null verify param)",
+        );
+    }
+
+    #[test]
+    fn store_ctx_set_ip_before_init_returns_err() {
+        let mut ctx = X509StoreCtx::new().unwrap();
+        assert!(
+            ctx.set_ip("127.0.0.1").is_err(),
+            "set_ip() before init must return Err (null verify param)",
+        );
+    }
+
+    #[test]
+    fn init_with_chain_empty_intermediates_no_stack_allocation() {
+        use crate::pkey::{KeygenCtx, Pkey, Public};
+        let mut kgen = KeygenCtx::new(c"ED25519").unwrap();
+        let priv_key = kgen.generate().unwrap();
+        let pub_key = Pkey::<Public>::from(priv_key.clone());
+        let mut name = X509NameOwned::new().unwrap();
+        name.add_entry_by_txt(c"CN", b"test").unwrap();
+        let cert = X509Builder::new()
+            .unwrap()
+            .set_version(2)
+            .unwrap()
+            .set_serial_number(1)
+            .unwrap()
+            .set_not_before_offset(0)
+            .unwrap()
+            .set_not_after_offset(365 * 86400)
+            .unwrap()
+            .set_subject_name(&name)
+            .unwrap()
+            .set_issuer_name(&name)
+            .unwrap()
+            .set_public_key(&pub_key)
+            .unwrap()
+            .sign(&priv_key, None)
+            .unwrap()
+            .build();
+        let mut store = X509Store::new().unwrap();
+        store.add_cert(&cert).unwrap();
+        let mut ctx = X509StoreCtx::new().unwrap();
+        // Empty chain slice → fast path (no OPENSSL_sk_new_null); must succeed.
+        ctx.init_with_chain(&store, &cert, &[]).unwrap();
+        // untrusted is None after empty-chain init, but verify still succeeds.
+        assert!(
+            ctx.verify().unwrap(),
+            "self-signed cert must verify with empty intermediates"
+        );
     }
 }

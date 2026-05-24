@@ -15,6 +15,9 @@ no ring dependency anywhere in the TLS stack.
   RSA-PKCS1, X25519, P-256, P-384.
 - **Key material zeroization** — all secret keys and AEAD keys are stored in
   `SecretBuf`, which calls `OPENSSL_cleanse` on drop.
+- **Post-quantum certificate chains** — `OsslServerCertVerifier` / `OsslClientCertVerifier`
+  route chain validation through OpenSSL's `X509_verify_cert`, enabling ML-DSA-87
+  and other post-quantum algorithms that `rustls-webpki` does not support.
 
 ## Adding the dependency
 
@@ -213,6 +216,109 @@ inside `complete()`. Application-layer hybrid is the correct design for
 post-quantum augmentation of classical TLS.
 
 Requires OpenSSL 3.3 or later with ML-KEM support.
+
+---
+
+## Certificate chain verification (`cert_verifier`)
+
+By default, rustls delegates certificate chain validation to `rustls-webpki`,
+which only supports RSA, ECDSA, and Ed25519.  The `cert_verifier` module
+provides OpenSSL-backed verifiers that override this, enabling any algorithm
+that OpenSSL supports — including ML-DSA-87 (OpenSSL 3.3+).
+
+### `OsslServerCertVerifier`
+
+Implements `rustls::client::danger::ServerCertVerifier`.  Use it when the
+server's certificate is signed by a non-webpki algorithm (e.g. ML-DSA-87):
+
+```rust,no_run
+use std::sync::Arc;
+use rustls::ClientConfig;
+use rustls_native_ossl::cert_verifier::OsslServerCertVerifier;
+
+# fn load_ca_der() -> Vec<u8> { vec![] }
+let ca_der: Vec<u8> = load_ca_der();
+let verifier = OsslServerCertVerifier::builder(&[ca_der.as_slice().into()])
+    .expect("failed to build verifier")
+    .build();
+
+let config = ClientConfig::builder_with_provider(
+    rustls_native_ossl::default_provider().into(),
+)
+.with_safe_default_protocol_versions().unwrap()
+.dangerous()
+.with_custom_certificate_verifier(Arc::new(verifier))
+.with_no_client_auth();
+```
+
+### `OsslClientCertVerifier`
+
+Implements `rustls::server::danger::ClientCertVerifier`.  Use it for mTLS
+when client certificates use non-webpki algorithms:
+
+```rust,no_run
+use std::sync::Arc;
+use rustls::ServerConfig;
+use rustls_native_ossl::cert_verifier::OsslClientCertVerifier;
+
+# fn load_ca_der() -> Vec<u8> { vec![] }
+let ca_der: Vec<u8> = load_ca_der();
+let client_verifier = OsslClientCertVerifier::builder(&[ca_der.as_slice().into()])
+    .expect("failed to build verifier")
+    .build();
+
+let config = ServerConfig::builder_with_provider(
+    rustls_native_ossl::default_provider().into(),
+)
+.with_safe_default_protocol_versions().unwrap()
+.with_client_cert_verifier(Arc::new(client_verifier));
+```
+
+### Custom chain verifier
+
+Both builders accept a custom `CertChainVerifier` implementation for policy
+engines, HSM trust anchors, or any non-OpenSSL validation:
+
+```rust,no_run
+use std::sync::Arc;
+use native_ossl::x509::X509;
+use rustls::pki_types::{ServerName, UnixTime};
+use rustls::Error;
+use rustls_native_ossl::cert_verifier::{CertChainVerifier, OsslServerCertVerifier};
+
+#[derive(Debug)]
+struct MyVerifier;
+
+impl CertChainVerifier for MyVerifier {
+    fn verify_chain(
+        &self,
+        end_entity: &X509,
+        intermediates: &[X509],
+        server_name: Option<&ServerName<'_>>,
+        now: UnixTime,
+    ) -> Result<(), Error> {
+        // Custom validation logic here.
+        Ok(())
+    }
+}
+
+let verifier = OsslServerCertVerifier::builder_with_verifier(Arc::new(MyVerifier))
+    .build();
+```
+
+> **Note on OCSP stapling:** The verifiers accept but do not verify OCSP
+> stapled responses (`_ocsp_response`).  Revocation checking is not performed.
+
+### What is and isn't verified
+
+| Check | Status |
+|-------|--------|
+| Certificate chain up to trusted root | ✓ via `X509_verify_cert` |
+| DNS hostname (SAN / CN) | ✓ via `X509_VERIFY_PARAM_set1_host` |
+| IP address (SAN) | ✓ via `X509_VERIFY_PARAM_set1_ip_asc` |
+| Certificate validity window | ✓ pinned to rustls-provided timestamp |
+| OCSP revocation | ✗ not checked |
+| TLS handshake signatures | ✓ via `SUPPORTED_SIG_ALGS` (unchanged) |
 
 ---
 

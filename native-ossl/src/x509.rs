@@ -789,6 +789,15 @@ pub struct X509Name<'cert> {
     _owner: PhantomData<&'cert X509>,
 }
 
+impl std::fmt::Debug for X509Name<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.to_oneline() {
+            Some(s) => f.debug_tuple("X509Name").field(&s).finish(),
+            None => f.debug_struct("X509Name").finish_non_exhaustive(),
+        }
+    }
+}
+
 impl X509Name<'_> {
     /// Number of entries (RDN components) in the name.
     #[must_use]
@@ -866,6 +875,14 @@ pub struct X509NameEntry<'name> {
     _owner: PhantomData<&'name ()>,
 }
 
+impl std::fmt::Debug for X509NameEntry<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("X509NameEntry")
+            .field("nid", &self.nid())
+            .finish_non_exhaustive()
+    }
+}
+
 impl X509NameEntry<'_> {
     /// NID of this field (e.g. `NID_commonName = 13`).
     #[must_use]
@@ -894,6 +911,15 @@ impl X509NameEntry<'_> {
 pub struct X509Extension<'cert> {
     ptr: *mut sys::X509_EXTENSION,
     _owner: PhantomData<&'cert X509>,
+}
+
+impl std::fmt::Debug for X509Extension<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("X509Extension")
+            .field("nid", &self.nid())
+            .field("critical", &self.is_critical())
+            .finish_non_exhaustive()
+    }
 }
 
 impl X509Extension<'_> {
@@ -932,6 +958,12 @@ impl X509Extension<'_> {
 /// Pass to [`X509Builder::set_subject_name`] / [`X509Builder::set_issuer_name`].
 pub struct X509NameOwned {
     ptr: *mut sys::X509_NAME,
+}
+
+impl std::fmt::Debug for X509NameOwned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("X509NameOwned").finish_non_exhaustive()
+    }
 }
 
 impl X509NameOwned {
@@ -1003,6 +1035,12 @@ impl Drop for X509NameOwned {
 /// ```
 pub struct X509Builder {
     ptr: *mut sys::X509,
+}
+
+impl std::fmt::Debug for X509Builder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("X509Builder").finish_non_exhaustive()
+    }
 }
 
 impl X509Builder {

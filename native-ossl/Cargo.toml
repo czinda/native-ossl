@@ -1,6 +1,6 @@
 [package]
 name    = "native-ossl"
-version = "0.1.8"
+version = "0.1.9"
 edition = "2021"
 license = "Apache-2.0"
 description = "Native Rust idiomatic bindings to OpenSSL"
@@ -13,7 +13,7 @@ repository = "https://codeberg.org/abbra/native-ossl"
 fips-provider = ["native-ossl-sys/fips-provider"]
 
 [dependencies]
-native-ossl-sys = { path = "../native-ossl-sys", version="0.1.8" }
+native-ossl-sys = { path = "../native-ossl-sys", version="0.1.9" }
 log.workspace = true
 
 [lints]

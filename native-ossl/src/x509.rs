@@ -1466,7 +1466,6 @@ impl X509StoreCtx {
     /// Returns `Err` if called before the context is initialised.
     ///
     /// # Errors
-    #[allow(clippy::cast_possible_wrap)] // time_t is i64 on 64-bit; valid cert timestamps never wrap
     pub fn set_time(&mut self, time_secs: u64) -> Result<(), ErrorStack> {
         // SAFETY: X509_STORE_CTX_get0_param returns a borrowed pointer valid
         // for the lifetime of self — do not free.
@@ -1474,17 +1473,16 @@ impl X509StoreCtx {
         if param.is_null() {
             return Err(ErrorStack::drain());
         }
+        // Convert u64 → time_t safely.  X.509 certificates never carry
+        // pre-1970 dates, so the unsigned input is intentional (same trade-off
+        // Kerberos makes with its 32-bit timestamps).  On 64-bit targets
+        // (time_t = i64) all practical timestamps fit; on 32-bit targets
+        // (time_t = i32) values beyond 2038 are rejected rather than silently
+        // wrapped to negative.
+        let t: sys::time_t = time_secs.try_into().map_err(|_| ErrorStack::drain())?;
         // SAFETY: param is non-null and valid for the lifetime of self.
-        // `time_secs as _` casts u64 → time_t (c_long = i64 on 64-bit targets).
-        // Valid X.509 timestamps fit well within i64::MAX (~year 292 billion),
-        // so no wrap occurs.  32-bit targets (where time_t = i32) are not
-        // supported by this crate.  X509_VERIFY_PARAM_set_time is a void
-        // function and does not store time_secs past the call frame.
-        debug_assert!(
-            i64::try_from(time_secs).is_ok(),
-            "time_secs {time_secs} exceeds i64::MAX; would wrap to a negative time_t",
-        );
-        unsafe { sys::X509_VERIFY_PARAM_set_time(param, time_secs as _) };
+        // X509_VERIFY_PARAM_set_time is a void function.
+        unsafe { sys::X509_VERIFY_PARAM_set_time(param, t) };
         Ok(())
     }
 

@@ -520,6 +520,7 @@ fn allow_x509_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "X509_EXTENSION_get_data",
         "X509_NAME_print_ex",
         "X509_NAME_free",
+        "i2d_X509_NAME",
         "ASN1_STRING_get0_data",
         "ASN1_STRING_length",
         "ASN1_TIME_print",
@@ -608,10 +609,12 @@ fn allow_ssl_syms(mut b: bindgen::Builder) -> bindgen::Builder {
     ] {
         b = b.allowlist_item(sym);
     }
-    // X509_VERIFY_PARAM — for context-level hostname verification
+    // X509_VERIFY_PARAM — for context-level hostname / time verification
     for sym in [
         "X509_VERIFY_PARAM_set1_host",
+        "X509_VERIFY_PARAM_set1_ip_asc",
         "X509_VERIFY_PARAM_set_hostflags",
+        "X509_VERIFY_PARAM_set_time",
     ] {
         b = b.allowlist_function(sym);
     }
@@ -646,9 +649,12 @@ fn allow_x509_advanced_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "X509_STORE_set_flags",
         "X509_STORE_CTX_new",
         "X509_STORE_CTX_free",
+        "X509_STORE_CTX_cleanup",
         "X509_STORE_CTX_init",
+        "X509_STORE_CTX_set0_untrusted",
         "X509_STORE_CTX_get_error",
         "X509_STORE_CTX_get0_chain",
+        "X509_STORE_CTX_get0_param",
         "X509_verify_cert",
     ] {
         b = b.allowlist_item(sym);

@@ -156,6 +156,7 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 name = "native-ossl"
 version = "0.1.8"
 dependencies = [
+ "log",
  "native-ossl-sys",
 ]
 
@@ -290,6 +291,7 @@ dependencies = [
 name = "rustls-native-ossl"
 version = "0.1.8"
 dependencies = [
+ "log",
  "native-ossl",
  "rustls",
  "rustls-pki-types",

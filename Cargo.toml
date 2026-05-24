@@ -14,6 +14,7 @@ edition = "2021"
 license = "Apache-2.0"
 
 [workspace.dependencies]
+log              = { version = "0.4" }
 native-ossl      = { path = "native-ossl",     version = "0.1.7" }
 rustls           = { version = "0.23", default-features = false }
 rustls-pki-types = { version = "1" }

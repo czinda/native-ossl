@@ -11,6 +11,7 @@ default = ["tls12"]
 tls12   = ["rustls/tls12"]
 
 [dependencies]
+log.workspace = true
 native-ossl.workspace = true
 rustls = { workspace = true, features = ["std"] }
 rustls-pki-types.workspace = true

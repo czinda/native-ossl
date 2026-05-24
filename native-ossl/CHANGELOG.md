@@ -8,6 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.9] — 2026-05-24
+
+### Added
+
+- `X509StoreCtx::init_with_chain()` — initialise a verification context with
+  an untrusted intermediate certificate stack; the stack is kept alive in the
+  context and freed on drop
+- `X509StoreCtx::set_time()`, `set_host()`, `set_ip()` — verification parameter
+  control via `X509_VERIFY_PARAM`; all three return `Err` if called before
+  `init` / `init_with_chain`
+- `X509Name::to_der()` — DER-encode a subject name via `i2d_X509_NAME`
+- `Debug` impls for `X509Name` (via `to_oneline`), `X509NameEntry` (exposes NID),
+  `X509Extension` (exposes NID and critical flag), `X509NameOwned`, and
+  `X509Builder` (both via `finish_non_exhaustive`)
+- `log` crate dependency for surfacing OpenSSL error-path warnings
+
+### Fixed
+
+- `i2d_asn1_type_to_vec`: emit `log::warn!` and drain the error stack on
+  `i2d_ASN1_TYPE` failure instead of silently returning an empty vec
+- `asn1_string_data`: emit `log::warn!` on negative ASN1_STRING length
+- `OBJ_dup` for `GEN_RID` and `GEN_OTHERNAME` general names: log and drain on
+  null result instead of silently dropping the name
+
 ## [0.1.8] — 2026-04-28
 
 ### Added
@@ -141,7 +165,9 @@ functional changes to this crate.
 - Cfg flags forwarded from `native-ossl-sys`: `ossl320`, `ossl_v400`, and PQC algorithm flags (`ossl_mlkem`, `ossl_mldsa`, `ossl_slhdsa`)
 - `fips-provider` feature flag (enables internal FIPS provider APIs from `native-ossl-sys`)
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.7...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.9...HEAD
+[0.1.9]: https://codeberg.org/abbra/native-ossl/compare/v0.1.8...v0.1.9
+[0.1.8]: https://codeberg.org/abbra/native-ossl/compare/v0.1.7...v0.1.8
 [0.1.7]: https://codeberg.org/abbra/native-ossl/compare/v0.1.6...v0.1.7
 [0.1.6]: https://codeberg.org/abbra/native-ossl/compare/v0.1.5...v0.1.6
 [0.1.5]: https://codeberg.org/abbra/native-ossl/compare/v0.1.4...v0.1.5

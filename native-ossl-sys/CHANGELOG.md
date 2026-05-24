@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.9] — 2026-05-24
+
+### Added
+
+- Bind `X509_STORE_CTX_cleanup`, `X509_STORE_CTX_init`,
+  `X509_STORE_CTX_set0_untrusted`, `X509_STORE_CTX_get_error`,
+  `X509_STORE_CTX_get0_chain`, `X509_STORE_CTX_get0_param`,
+  `X509_VERIFY_PARAM_set1_ip_asc`, `X509_VERIFY_PARAM_set_time`, and
+  `i2d_X509_NAME` — required by the new `X509StoreCtx` chain-verification
+  API and subject-hint extraction in `rustls-native-ossl`
+
 ## [0.1.8] — 2026-04-28
 
 ### Added
@@ -90,7 +101,9 @@ functional changes to this crate.
 - Cfg flags: `ossl320` (OpenSSL 3.2+), `ossl_v400` (OpenSSL 4.0+)
 - `fips-provider` feature flag for non-public OpenSSL headers required to implement a FIPS provider (vtable access, internal self-test APIs); not needed for code that merely runs in FIPS mode
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.7...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.9...HEAD
+[0.1.9]: https://codeberg.org/abbra/native-ossl/compare/v0.1.8...v0.1.9
+[0.1.8]: https://codeberg.org/abbra/native-ossl/compare/v0.1.7...v0.1.8
 [0.1.7]: https://codeberg.org/abbra/native-ossl/compare/v0.1.6...v0.1.7
 [0.1.6]: https://codeberg.org/abbra/native-ossl/compare/v0.1.5...v0.1.6
 [0.1.5]: https://codeberg.org/abbra/native-ossl/compare/v0.1.4...v0.1.5

@@ -164,8 +164,13 @@ unsafe impl Send for X509 {}
 unsafe impl Sync for X509 {}
 
 impl Clone for X509 {
+    /// # Panics
+    ///
+    /// Panics if `X509_up_ref` fails (OpenSSL internal error; practically impossible).
     fn clone(&self) -> Self {
-        unsafe { sys::X509_up_ref(self.ptr) };
+        // SAFETY: self.ptr is a valid, non-null X509*.
+        let rc = unsafe { sys::X509_up_ref(self.ptr) };
+        assert_eq!(rc, 1, "X509_up_ref failed");
         X509 { ptr: self.ptr }
     }
 }
@@ -731,7 +736,10 @@ impl X509 {
                     let rid = unsafe { gn_ref.d.registeredID };
                     if !rid.is_null() {
                         let dup = unsafe { sys::OBJ_dup(rid) };
-                        if !dup.is_null() {
+                        if dup.is_null() {
+                            log::warn!("subject_alt_names: OBJ_dup failed for RegisteredId SAN; entry skipped");
+                            let _ = ErrorStack::drain();
+                        } else {
                             names.push(GeneralName::RegisteredId(unsafe { Oid::from_ptr(dup) }));
                         }
                     }
@@ -743,7 +751,10 @@ impl X509 {
                         let other_ref = unsafe { &*other };
                         if !other_ref.type_id.is_null() {
                             let oid_dup = unsafe { sys::OBJ_dup(other_ref.type_id) };
-                            if !oid_dup.is_null() {
+                            if oid_dup.is_null() {
+                                log::warn!("subject_alt_names: OBJ_dup failed for OtherName type_id SAN; entry skipped");
+                                let _ = ErrorStack::drain();
+                            } else {
                                 let value = unsafe { i2d_asn1_type_to_vec(other_ref.value) };
                                 names.push(GeneralName::OtherName {
                                     type_id: unsafe { Oid::from_ptr(oid_dup) },
@@ -1127,12 +1138,23 @@ pub struct X509Store {
     ptr: *mut sys::X509_STORE,
 }
 
+// SAFETY: OpenSSL 3.0.7+ manages X509_STORE with an internal reference count
+// protected by its own locks.  After construction all mutation methods take
+// &mut self, so the borrow checker prevents concurrent mutation.  Concurrent
+// reads via &X509Store (enabled by Sync) are safe because any internal cache
+// updates performed by X509_verify_cert are serialised by OpenSSL's internal
+// CRYPTO_RWLOCK; no unsynchronised data races can occur.
 unsafe impl Send for X509Store {}
 unsafe impl Sync for X509Store {}
 
 impl Clone for X509Store {
+    /// # Panics
+    ///
+    /// Panics if `X509_STORE_up_ref` fails (OpenSSL internal error; practically impossible).
     fn clone(&self) -> Self {
-        unsafe { sys::X509_STORE_up_ref(self.ptr) };
+        // SAFETY: self.ptr is a valid, non-null X509_STORE*.
+        let rc = unsafe { sys::X509_STORE_up_ref(self.ptr) };
+        assert_eq!(rc, 1, "X509_STORE_up_ref failed");
         X509Store { ptr: self.ptr }
     }
 }
@@ -1213,6 +1235,11 @@ impl Drop for X509StoreCtx {
     }
 }
 
+// SAFETY: X509StoreCtx owns its X509_STORE_CTX* exclusively (the pointer is
+// not reference-counted).  All methods take &mut self, preventing shared
+// concurrent access.  Sync is intentionally NOT implemented; Send-only permits
+// transferring exclusive ownership to another thread without allowing
+// simultaneous sharing.
 unsafe impl Send for X509StoreCtx {}
 
 impl X509StoreCtx {
@@ -1269,6 +1296,11 @@ impl X509StoreCtx {
     ///
     /// Only meaningful after a successful [`Self::verify`].  Returns an empty
     /// `Vec` if the chain is not available.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `X509_up_ref` fails (OpenSSL internal error; practically
+    /// impossible in normal operation).
     #[must_use]
     // i < n where n came from OPENSSL_sk_num (i32), so the i as i32 cast is safe.
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
@@ -1288,7 +1320,9 @@ impl X509StoreCtx {
             }
             // up_ref so each X509 in the Vec has its own reference.
             let cert_ptr = raw.cast::<sys::X509>();
-            unsafe { sys::X509_up_ref(cert_ptr) };
+            // SAFETY: cert_ptr is a valid non-null X509* from the verified chain.
+            let up_rc = unsafe { sys::X509_up_ref(cert_ptr) };
+            assert_eq!(up_rc, 1, "X509_up_ref failed: OpenSSL internal error");
             out.push(X509 { ptr: cert_ptr });
         }
         out
@@ -1304,12 +1338,19 @@ pub struct X509Crl {
     ptr: *mut sys::X509_CRL,
 }
 
+// SAFETY: `X509_CRL*` is reference-counted by OpenSSL; all methods take `&self`
+// or `&mut self`, providing the necessary mutual exclusion.
 unsafe impl Send for X509Crl {}
 unsafe impl Sync for X509Crl {}
 
 impl Clone for X509Crl {
+    /// # Panics
+    ///
+    /// Panics if `X509_CRL_up_ref` fails (OpenSSL internal error; practically impossible).
     fn clone(&self) -> Self {
-        unsafe { sys::X509_CRL_up_ref(self.ptr) };
+        // SAFETY: self.ptr is a valid, non-null X509_CRL*.
+        let rc = unsafe { sys::X509_CRL_up_ref(self.ptr) };
+        assert_eq!(rc, 1, "X509_CRL_up_ref failed");
         X509Crl { ptr: self.ptr }
     }
 }
@@ -1596,21 +1637,25 @@ fn asn1_time_to_str(t: *const sys::ASN1_TIME) -> Option<String> {
     String::from_utf8(bio.into_vec()).ok()
 }
 
-/// Extract the raw data bytes from an `ASN1_STRING*`.
+/// Free callback for `OPENSSL_sk_pop_free` when elements are `ASN1_OBJECT*`.
 ///
 /// # Safety
 ///
-/// `asn1` must be a valid, non-null pointer for at least the duration of
-/// lifetime `'a`.  The caller is responsible for ensuring the returned slice
-/// does not outlive the owning ASN1 object.  Call sites bind the true lifetime
-/// through their own `&self` borrow and `PhantomData` fields.
-/// Free callback for `OPENSSL_sk_pop_free` when elements are `ASN1_OBJECT*`.
+/// `p` must be a valid, non-null `ASN1_OBJECT*`.  Intended for use only as
+/// a callback to `OPENSSL_sk_pop_free`; do not call directly.
 unsafe extern "C" fn free_asn1_object(p: *mut std::os::raw::c_void) {
+    // SAFETY: p is a valid ASN1_OBJECT* per the OPENSSL_sk_pop_free contract.
     unsafe { sys::ASN1_OBJECT_free(p.cast()) }
 }
 
 /// Free callback for `OPENSSL_sk_pop_free` when elements are `GENERAL_NAME*`.
+///
+/// # Safety
+///
+/// `p` must be a valid, non-null `GENERAL_NAME*`.  Intended for use only as
+/// a callback to `OPENSSL_sk_pop_free`; do not call directly.
 unsafe extern "C" fn free_general_name(p: *mut std::os::raw::c_void) {
+    // SAFETY: p is a valid GENERAL_NAME* per the OPENSSL_sk_pop_free contract.
     unsafe { sys::GENERAL_NAME_free(p.cast()) }
 }
 
@@ -1622,20 +1667,47 @@ unsafe fn i2d_asn1_type_to_vec(typ: *mut sys::ASN1_TYPE) -> Vec<u8> {
     }
     let len = unsafe { sys::i2d_ASN1_TYPE(typ, std::ptr::null_mut()) };
     let Ok(len_usize) = usize::try_from(len) else {
+        log::warn!(
+            "i2d_asn1_type_to_vec: i2d_ASN1_TYPE length query failed (rc={len}); \
+             OtherName value will be empty",
+        );
+        let _ = ErrorStack::drain();
         return Vec::new();
     };
     let mut buf = vec![0u8; len_usize];
     let mut ptr = buf.as_mut_ptr();
     let written = unsafe { sys::i2d_ASN1_TYPE(typ, std::ptr::addr_of_mut!(ptr)) };
     let Ok(written_usize) = usize::try_from(written) else {
+        log::warn!(
+            "i2d_asn1_type_to_vec: i2d_ASN1_TYPE encode failed (rc={written}); \
+             OtherName value will be empty",
+        );
+        let _ = ErrorStack::drain();
         return Vec::new();
     };
     buf.truncate(written_usize);
     buf
 }
 
+/// Extract the raw data bytes from an `ASN1_STRING*`.
+///
+/// # Safety
+///
+/// `asn1` must be a valid, non-null pointer for at least the duration of
+/// lifetime `'a`.  The caller is responsible for ensuring the returned slice
+/// does not outlive the owning ASN1 object.  Call sites bind the true lifetime
+/// through their own `&self` borrow and `PhantomData` fields.
 unsafe fn asn1_string_data<'a>(asn1: *const sys::ASN1_STRING) -> &'a [u8] {
-    let len = usize::try_from(sys::ASN1_STRING_length(asn1)).unwrap_or(0);
+    let raw_len = sys::ASN1_STRING_length(asn1);
+    // A negative length indicates a malformed or uninitialised ASN1_STRING.
+    // Log at warn level so this is visible in release builds too, not only
+    // when debug_assert fires.
+    if raw_len < 0 {
+        log::warn!(
+            "asn1_string_data: ASN1_STRING_length returned {raw_len}; returning empty slice"
+        );
+    }
+    let len = usize::try_from(raw_len).unwrap_or(0);
     let ptr = sys::ASN1_STRING_get0_data(asn1);
     if ptr.is_null() || len == 0 {
         return &[];

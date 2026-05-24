@@ -8,6 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.9] — 2026-05-24
+
+### Added
+
+- `OsslServerCertVerifier` and `OsslClientCertVerifier` — rustls
+  danger-trait implementations that route chain validation through OpenSSL's
+  `X509_verify_cert` instead of `rustls-webpki`, enabling post-quantum
+  algorithms (ML-DSA-87, SLH-DSA) and any other algorithm supported by the
+  installed OpenSSL 3.x
+- `CertChainVerifier` trait for pluggable custom chain validation logic
+- `OsslChainVerifier` — default `CertChainVerifier` implementation backed by
+  `X509_verify_cert`; hostname and IP address checking via
+  `X509_STORE_CTX_get0_param`, verification time pinned to the
+  rustls-supplied `UnixTime`
+- `OsslServerVerifierBuilder` / `OsslClientVerifierBuilder` — builder pattern
+  for constructing verifiers; `builder_with_verifier()` accepts a custom
+  `CertChainVerifier`
+- Root-hint subject extraction from CA DER for `CertificateRequest` messages
+- `log` crate dependency; OCSP staples are silently accepted with `log::warn`
+  (revocation not checked)
+
 ## [0.1.8] — 2026-04-28
 
 Workspace version bump; no functional changes to this crate.
@@ -31,3 +52,8 @@ backed by native-ossl (OpenSSL).
 - `examples/hybrid_pq.rs` — demonstrates layering ML-KEM-768 over a classical
   TLS 1.3 connection for post-quantum forward secrecy using HKDF-SHA256;
   requires OpenSSL 3.3+ with ML-KEM support
+
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.9...HEAD
+[0.1.9]: https://codeberg.org/abbra/native-ossl/compare/v0.1.8...v0.1.9
+[0.1.8]: https://codeberg.org/abbra/native-ossl/compare/v0.1.7...v0.1.8
+[0.1.7]: https://codeberg.org/abbra/native-ossl/compare/v0.1.6...v0.1.7

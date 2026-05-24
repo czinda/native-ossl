@@ -5,7 +5,7 @@
 %global crate rustls-native-ossl
 
 Name:           rust-rustls-native-ossl
-Version:        0.1.8
+Version:        0.1.9
 Release:        1%{?dist}
 Summary:        Rustls CryptoProvider backed by native-ossl (OpenSSL)
 

@@ -54,6 +54,7 @@
 //! **Signature verification** — [`SUPPORTED_SIG_ALGS`] covers ECDSA (P-256
 //! and P-384), Ed25519, RSA-PSS, and RSA-PKCS1 across SHA-256/384/512.
 
+pub mod cert_verifier;
 mod hash;
 mod hmac;
 mod kx;
@@ -63,6 +64,10 @@ mod tls12;
 mod tls13;
 mod verify;
 
+pub use cert_verifier::{
+    CertChainVerifier, OsslChainVerifier, OsslClientCertVerifier, OsslClientCertVerifierBuilder,
+    OsslServerCertVerifier, OsslServerCertVerifierBuilder,
+};
 pub use verify::SUPPORTED_SIG_ALGS;
 
 use native_ossl::rand::Rand;
@@ -143,7 +148,7 @@ struct NativeOssl;
 impl SecureRandom for NativeOssl {
     fn fill(&self, buf: &mut [u8]) -> Result<(), GetRandomFailed> {
         Rand::fill(buf).map_err(|e| {
-            eprintln!("RAND_bytes failed: {e}");
+            log::error!("RAND_bytes failed (requested {} bytes): {e}", buf.len());
             GetRandomFailed
         })
     }

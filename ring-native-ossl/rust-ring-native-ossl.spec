@@ -5,9 +5,9 @@
 %global crate ring-native-ossl
 
 Name:           rust-ring-native-ossl
-Version:        0.1.7
+Version:        0.1.8
 Release:        1%{?dist}
-Summary:        A ring-compatible API backed by native-ossl (OpenSSL)
+Summary:        Ring-compatible API backed by native-ossl (OpenSSL)
 
 License:        Apache-2.0
 URL:            https://crates.io/crates/ring-native-ossl
@@ -31,8 +31,8 @@ This package contains library source intended for building other packages which
 use the "%{crate}" crate.
 
 %files          devel
-%license %{crate_instdir}/LICENSE
-%doc %{crate_instdir}/README.md
+# FIXME: no license files detected
+%doc %{crate_instdir}/CHANGELOG.md
 %{crate_instdir}/
 
 %package     -n %{name}+default-devel

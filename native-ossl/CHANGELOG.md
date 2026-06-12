@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.10] — 2026-06-12
+
+### Added
+
+- ML-DSA-44, ML-DSA-65, ML-DSA-87 TLS 1.3 signature scheme support in
+  `X509::verify_ml_dsa_tls13_signature()` via the `rustls-native-ossl`
+  integration (see that crate's changelog for details; `native-ossl` provides
+  `X509::public_key()` and `Verifier::verify_oneshot()` used by the helper)
+
+### Fixed
+
+- `X509StoreCtx::set_time()` now converts `u64 → time_t` via `try_into()`,
+  returning `Err` on overflow instead of casting unsafely; on 32-bit targets
+  (where `time_t` is 32 bits) timestamps beyond 2038 are now rejected rather
+  than silently wrapping to a negative value
+
 ## [0.1.9] — 2026-05-24
 
 ### Added
@@ -165,7 +181,8 @@ functional changes to this crate.
 - Cfg flags forwarded from `native-ossl-sys`: `ossl320`, `ossl_v400`, and PQC algorithm flags (`ossl_mlkem`, `ossl_mldsa`, `ossl_slhdsa`)
 - `fips-provider` feature flag (enables internal FIPS provider APIs from `native-ossl-sys`)
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.9...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.10...HEAD
+[0.1.10]: https://codeberg.org/abbra/native-ossl/compare/v0.1.9...v0.1.10
 [0.1.9]: https://codeberg.org/abbra/native-ossl/compare/v0.1.8...v0.1.9
 [0.1.8]: https://codeberg.org/abbra/native-ossl/compare/v0.1.7...v0.1.8
 [0.1.7]: https://codeberg.org/abbra/native-ossl/compare/v0.1.6...v0.1.7

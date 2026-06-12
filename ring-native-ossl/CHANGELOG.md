@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.10] — 2026-06-12
+
+Workspace version bump; no functional changes to this crate.
+
 ## [0.1.9] — 2026-05-24
 
 Workspace version bump; no functional changes to this crate.
@@ -35,7 +39,8 @@ crate backed by native-ossl (OpenSSL).
   RSA-PKCS1 (sign and verify)
 - `ring::rand` — `SecureRandom` backed by `RAND_bytes`
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.9...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.10...HEAD
+[0.1.10]: https://codeberg.org/abbra/native-ossl/compare/v0.1.9...v0.1.10
 [0.1.9]: https://codeberg.org/abbra/native-ossl/compare/v0.1.8...v0.1.9
 [0.1.8]: https://codeberg.org/abbra/native-ossl/compare/v0.1.7...v0.1.8
 [0.1.7]: https://codeberg.org/abbra/native-ossl/compare/v0.1.6...v0.1.7

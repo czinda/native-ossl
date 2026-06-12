@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.10] — 2026-06-12
+
+### Added
+
+- ML-DSA TLS 1.3 handshake support: `supported_verify_schemes()` for both
+  `OsslServerCertVerifier` and `OsslClientCertVerifier` now advertises
+  `ML_DSA_44`, `ML_DSA_65`, and `ML_DSA_87` (IANA TLS code points
+  0x0904–0x0906, draft-ietf-tls-mldsa), enabling TLS 1.3 handshakes with
+  post-quantum ML-DSA keys
+- `verify_ml_dsa_tls13_signature()` — new helper that parses the end-entity
+  certificate DER, extracts the public key, and calls `verify_oneshot` with a
+  digest-less `SignInit` (ML-DSA is self-hashing like Ed25519); unknown schemes
+  are delegated to the default rustls TLS 1.3 verification path; requires
+  OpenSSL 3.3+ (FIPS 204 / ML-DSA support)
+
 ## [0.1.9] — 2026-05-24
 
 ### Added
@@ -53,7 +68,8 @@ backed by native-ossl (OpenSSL).
   TLS 1.3 connection for post-quantum forward secrecy using HKDF-SHA256;
   requires OpenSSL 3.3+ with ML-KEM support
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.9...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.10...HEAD
+[0.1.10]: https://codeberg.org/abbra/native-ossl/compare/v0.1.9...v0.1.10
 [0.1.9]: https://codeberg.org/abbra/native-ossl/compare/v0.1.8...v0.1.9
 [0.1.8]: https://codeberg.org/abbra/native-ossl/compare/v0.1.7...v0.1.8
 [0.1.7]: https://codeberg.org/abbra/native-ossl/compare/v0.1.6...v0.1.7

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.10] — 2026-06-12
+
+### Added
+
+- ML-DSA TLS 1.3 handshake support in `rustls-native-ossl`: both server and
+  client verifiers now advertise and verify ML-DSA-44/65/87 schemes
+  (draft-ietf-tls-mldsa; requires OpenSSL 3.3+)
+- `copr-chain-build` Makefile target for staged COPR builds across all four
+  crates (`contrib/`)
+
+### Fixed
+
+- `X509StoreCtx::set_time()` now rejects out-of-range timestamps on 32-bit
+  platforms via `try_into()` instead of silently wrapping the cast
+
+### Changed
+
+- `.gitignore` extended to cover `.worktrees/`, generated packaging artifacts,
+  and Python cache directories
+- `cargo-package` source targets and a local `SOURCES/` directory added to the
+  packaging Makefile for offline / air-gapped RPM builds
+
 ## [0.1.1] - 2026-04-16
 
 ### Added
@@ -72,6 +94,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Book-style documentation (`docs/`)
 - Public `as_ptr()` / `from_ptr()` raw pointer accessors on all wrapper types
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.1...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.10...HEAD
+[0.1.10]: https://codeberg.org/abbra/native-ossl/compare/v0.1.9...v0.1.10
 [0.1.1]: https://codeberg.org/abbra/native-ossl/compare/v0.1.0...v0.1.1
 [0.1.0]: https://codeberg.org/abbra/native-ossl/releases/tag/v0.1.0

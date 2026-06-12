@@ -30,7 +30,16 @@ LIB_VERSION   := $(shell awk '/^Version:/{print $$2; exit}' $(LIB_SPEC))
 RING_VERSION  := $(shell awk '/^Version:/{print $$2; exit}' $(RING_SPEC))
 RUSTLS_VERSION := $(shell awk '/^Version:/{print $$2; exit}' $(RUSTLS_SPEC))
 
+# Sources are placed here; rpmbuild is told to look here too.
+SOURCES_DIR := $(CURDIR)/SOURCES
+
+SYS_CRATE    := $(SOURCES_DIR)/native-ossl-sys-$(SYS_VERSION).crate
+LIB_CRATE    := $(SOURCES_DIR)/native-ossl-$(LIB_VERSION).crate
+RING_CRATE   := $(SOURCES_DIR)/ring-native-ossl-$(RING_VERSION).crate
+RUSTLS_CRATE := $(SOURCES_DIR)/rustls-native-ossl-$(RUSTLS_VERSION).crate
+
 .PHONY: all all-srpms srpm-sys srpm-lib srpm-ring srpm-rustls \
+        sources source-sys source-lib source-ring source-rustls \
         mock-sys mock-lib mock-ring mock-rustls \
         lint-sys lint-lib lint-ring lint-rustls \
         regen-sys regen-lib regen-ring regen-rustls \
@@ -41,6 +50,11 @@ all: all-srpms
 help:
 	@echo "Targets:"
 	@echo "  all-srpms      — build SRPMs for all four crates (default)"
+	@echo "  sources        — package all four crates with 'cargo package'"
+	@echo "  source-sys     — package native-ossl-sys $(SYS_VERSION)"
+	@echo "  source-lib     — package native-ossl $(LIB_VERSION)"
+	@echo "  source-ring    — package ring-native-ossl $(RING_VERSION)"
+	@echo "  source-rustls  — package rustls-native-ossl $(RUSTLS_VERSION)"
 	@echo "  srpm-sys       — SRPM for native-ossl-sys $(SYS_VERSION)"
 	@echo "  srpm-lib       — SRPM for native-ossl $(LIB_VERSION)"
 	@echo "  srpm-ring      — SRPM for ring-native-ossl $(RING_VERSION)"
@@ -58,7 +72,40 @@ help:
 	@echo "  regen-ring     — regenerate rust-ring-native-ossl.spec with rust2rpm"
 	@echo "  regen-rustls   — regenerate rust-rustls-native-ossl.spec with rust2rpm"
 	@echo "  check-deps     — check which dep crates are packaged as system RPMs"
-	@echo "  clean          — remove generated *.src.rpm files"
+	@echo "  clean          — remove generated *.src.rpm files and SOURCES/"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# source tarballs — produced by cargo package, placed in SOURCES/
+# ──────────────────────────────────────────────────────────────────────────────
+
+sources: source-sys source-lib source-ring source-rustls
+
+$(SOURCES_DIR):
+	mkdir -p $(SOURCES_DIR)
+
+source-sys: $(SYS_CRATE)
+$(SYS_CRATE): $(SOURCES_DIR)
+	@echo "Packaging native-ossl-sys $(SYS_VERSION)…"
+	cargo package --no-verify --manifest-path $(REPO_ROOT)/native-ossl-sys/Cargo.toml
+	cp $(REPO_ROOT)/target/package/native-ossl-sys-$(SYS_VERSION).crate $(SOURCES_DIR)/
+
+source-lib: $(LIB_CRATE)
+$(LIB_CRATE): $(SOURCES_DIR)
+	@echo "Packaging native-ossl $(LIB_VERSION)…"
+	cargo package --no-verify --manifest-path $(REPO_ROOT)/native-ossl/Cargo.toml
+	cp $(REPO_ROOT)/target/package/native-ossl-$(LIB_VERSION).crate $(SOURCES_DIR)/
+
+source-ring: $(RING_CRATE)
+$(RING_CRATE): $(SOURCES_DIR)
+	@echo "Packaging ring-native-ossl $(RING_VERSION)…"
+	cargo package --no-verify --manifest-path $(REPO_ROOT)/ring-native-ossl/Cargo.toml
+	cp $(REPO_ROOT)/target/package/ring-native-ossl-$(RING_VERSION).crate $(SOURCES_DIR)/
+
+source-rustls: $(RUSTLS_CRATE)
+$(RUSTLS_CRATE): $(SOURCES_DIR)
+	@echo "Packaging rustls-native-ossl $(RUSTLS_VERSION)…"
+	cargo package --no-verify --manifest-path $(REPO_ROOT)/rustls-native-ossl/Cargo.toml
+	cp $(REPO_ROOT)/target/package/rustls-native-ossl-$(RUSTLS_VERSION).crate $(SOURCES_DIR)/
 
 # ──────────────────────────────────────────────────────────────────────────────
 # per-crate SRPMs
@@ -66,27 +113,31 @@ help:
 
 all-srpms: srpm-sys srpm-lib srpm-ring srpm-rustls
 
-srpm-sys:
+srpm-sys: $(SYS_CRATE)
 	@echo "Building native-ossl-sys SRPM…"
 	rpmbuild -bs $(SYS_SPEC) \
+	    --define "_sourcedir $(SOURCES_DIR)" \
 	    --define "_srcrpmdir $(CURDIR)"
 	@echo "Done."
 
-srpm-lib:
+srpm-lib: $(LIB_CRATE)
 	@echo "Building native-ossl SRPM…"
 	rpmbuild -bs $(LIB_SPEC) \
+	    --define "_sourcedir $(SOURCES_DIR)" \
 	    --define "_srcrpmdir $(CURDIR)"
 	@echo "Done."
 
-srpm-ring:
+srpm-ring: $(RING_CRATE)
 	@echo "Building ring-native-ossl SRPM…"
 	rpmbuild -bs $(RING_SPEC) \
+	    --define "_sourcedir $(SOURCES_DIR)" \
 	    --define "_srcrpmdir $(CURDIR)"
 	@echo "Done."
 
-srpm-rustls:
+srpm-rustls: $(RUSTLS_CRATE)
 	@echo "Building rustls-native-ossl SRPM…"
 	rpmbuild -bs $(RUSTLS_SPEC) \
+	    --define "_sourcedir $(SOURCES_DIR)" \
 	    --define "_srcrpmdir $(CURDIR)"
 	@echo "Done."
 
@@ -151,3 +202,4 @@ check-deps:
 
 clean:
 	rm -f *.src.rpm
+	rm -rf $(SOURCES_DIR)

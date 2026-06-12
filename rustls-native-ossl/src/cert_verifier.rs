@@ -52,6 +52,7 @@
 
 use std::sync::Arc;
 
+use native_ossl::pkey::{SignInit, Verifier};
 use native_ossl::x509::{X509Store, X509StoreCtx, X509};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -322,11 +323,17 @@ impl ServerCertVerifier for OsslServerCertVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &SUPPORTED_SIG_ALGS)
+        if is_ml_dsa(dss.scheme) {
+            verify_ml_dsa_tls13_signature(message, cert, dss)
+        } else {
+            rustls::crypto::verify_tls13_signature(message, cert, dss, &SUPPORTED_SIG_ALGS)
+        }
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        SUPPORTED_SIG_ALGS.supported_schemes()
+        let mut schemes = SUPPORTED_SIG_ALGS.supported_schemes();
+        schemes.extend(ML_DSA_SCHEMES);
+        schemes
     }
 }
 
@@ -454,11 +461,72 @@ impl ClientCertVerifier for OsslClientCertVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &SUPPORTED_SIG_ALGS)
+        if is_ml_dsa(dss.scheme) {
+            verify_ml_dsa_tls13_signature(message, cert, dss)
+        } else {
+            rustls::crypto::verify_tls13_signature(message, cert, dss, &SUPPORTED_SIG_ALGS)
+        }
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        SUPPORTED_SIG_ALGS.supported_schemes()
+        let mut schemes = SUPPORTED_SIG_ALGS.supported_schemes();
+        schemes.extend(ML_DSA_SCHEMES);
+        schemes
+    }
+}
+
+// ── ML-DSA TLS 1.3 signature verification ────────────────────────────────────
+
+/// ML-DSA TLS signature schemes (draft-ietf-tls-mldsa / IANA registry).
+///
+/// These are added to `supported_verify_schemes()` so that servers and clients
+/// with ML-DSA keys can negotiate TLS 1.3 without a `HandshakeFailure`.
+const ML_DSA_SCHEMES: [SignatureScheme; 3] = [
+    SignatureScheme::ML_DSA_44,
+    SignatureScheme::ML_DSA_65,
+    SignatureScheme::ML_DSA_87,
+];
+
+fn is_ml_dsa(scheme: SignatureScheme) -> bool {
+    matches!(
+        scheme,
+        SignatureScheme::ML_DSA_44 | SignatureScheme::ML_DSA_65 | SignatureScheme::ML_DSA_87
+    )
+}
+
+/// Verify a TLS 1.3 ML-DSA `CertificateVerify` signature using OpenSSL.
+///
+/// ML-DSA is self-hashing (like Ed25519) — no pre-hash digest is applied to
+/// the message.  The public key is read from the full X.509 end-entity cert
+/// rather than from an SPKI fragment, because webpki has no ML-DSA algorithm
+/// identifier mapping and cannot parse the certificate anyway.
+///
+/// Requires OpenSSL 3.3 or later (built with ML-DSA / FIPS 204 support).
+/// If the OpenSSL build does not recognise the key type, `EVP_DigestVerify`
+/// will return an error that propagates as [`rustls::Error::General`].
+fn verify_ml_dsa_tls13_signature(
+    message: &[u8],
+    cert: &CertificateDer<'_>,
+    dss: &DigitallySignedStruct,
+) -> Result<HandshakeSignatureValid, Error> {
+    let x509 = X509::from_der(cert.as_ref())
+        .map_err(|e| Error::General(format!("ML-DSA: cert DER parse failed: {e}")))?;
+    let pub_key = x509
+        .public_key()
+        .map_err(|e| Error::General(format!("ML-DSA: public key extraction failed: {e}")))?;
+    let init = SignInit {
+        digest: None, // ML-DSA is self-hashing; no pre-hash digest
+        params: None,
+    };
+    let mut verifier = Verifier::new(&pub_key, &init)
+        .map_err(|e| Error::General(format!("ML-DSA: verifier init failed: {e}")))?;
+    let ok = verifier
+        .verify_oneshot(message, dss.signature())
+        .map_err(|e| Error::General(format!("ML-DSA: verify_oneshot failed: {e}")))?;
+    if ok {
+        Ok(HandshakeSignatureValid::assertion())
+    } else {
+        Err(Error::InvalidCertificate(CertificateError::BadSignature))
     }
 }
 
@@ -1652,6 +1720,24 @@ AytlcANBAPh1nIIBmR3n83vmYuLc5Po8FU/BvyRJU3/JNV7vY3mAFPUxrvU+yFn6\n\
     }
 
     #[test]
+    fn server_verifier_supported_schemes_includes_ml_dsa() {
+        use crate::cert_verifier::ML_DSA_SCHEMES;
+        let san_cert = native_ossl::x509::X509::from_pem(SAN_CERT_PEM).unwrap();
+        let san_der = CertificateDer::from(san_cert.to_der().unwrap());
+        let verifier = OsslServerCertVerifier::builder(std::slice::from_ref(&san_der))
+            .unwrap()
+            .build();
+        let schemes = verifier.supported_verify_schemes();
+        for expected in ML_DSA_SCHEMES {
+            assert!(
+                schemes.contains(&expected),
+                "supported_verify_schemes missing {expected:?} — server cannot \
+                 negotiate TLS 1.3 with ML-DSA key peers",
+            );
+        }
+    }
+
+    #[test]
     fn client_verifier_supported_schemes_non_empty() {
         let san_cert = native_ossl::x509::X509::from_pem(SAN_CERT_PEM).unwrap();
         let san_der = CertificateDer::from(san_cert.to_der().unwrap());
@@ -1662,6 +1748,24 @@ AytlcANBAPh1nIIBmR3n83vmYuLc5Po8FU/BvyRJU3/JNV7vY3mAFPUxrvU+yFn6\n\
             !verifier.supported_verify_schemes().is_empty(),
             "supported_verify_schemes must return at least one scheme",
         );
+    }
+
+    #[test]
+    fn client_verifier_supported_schemes_includes_ml_dsa() {
+        use crate::cert_verifier::ML_DSA_SCHEMES;
+        let san_cert = native_ossl::x509::X509::from_pem(SAN_CERT_PEM).unwrap();
+        let san_der = CertificateDer::from(san_cert.to_der().unwrap());
+        let verifier = OsslClientCertVerifier::builder(std::slice::from_ref(&san_der))
+            .unwrap()
+            .build();
+        let schemes = verifier.supported_verify_schemes();
+        for expected in ML_DSA_SCHEMES {
+            assert!(
+                schemes.contains(&expected),
+                "supported_verify_schemes missing {expected:?} — clients cannot \
+                 present ML-DSA client certs in mTLS",
+            );
+        }
     }
 
     // ── with_root_hint_subjects override (TEST-L2) ───────────────────────────

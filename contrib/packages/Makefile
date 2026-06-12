@@ -43,6 +43,7 @@ RUSTLS_CRATE := $(SOURCES_DIR)/rustls-native-ossl-$(RUSTLS_VERSION).crate
         mock-sys mock-lib mock-ring mock-rustls \
         lint-sys lint-lib lint-ring lint-rustls \
         regen-sys regen-lib regen-ring regen-rustls \
+        copr-chain-build \
         check-deps clean help
 
 all: all-srpms
@@ -72,6 +73,8 @@ help:
 	@echo "  regen-ring     — regenerate rust-ring-native-ossl.spec with rust2rpm"
 	@echo "  regen-rustls   — regenerate rust-rustls-native-ossl.spec with rust2rpm"
 	@echo "  check-deps     — check which dep crates are packaged as system RPMs"
+	@echo "  copr-chain-build COPR=project — submit all SRPMs to COPR in dep order"
+	@echo "                                  (override COPR_OPTS for extra flags)"
 	@echo "  clean          — remove generated *.src.rpm files and SOURCES/"
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -195,6 +198,25 @@ regen-rustls:
 
 check-deps:
 	./check-crate-deps.sh $(REPO_ROOT)/Cargo.lock
+
+# ──────────────────────────────────────────────────────────────────────────────
+# copr-chain-build — submit all SRPMs to a COPR project in dependency order
+# ──────────────────────────────────────────────────────────────────────────────
+#
+# Usage:
+#   make copr-chain-build COPR=@mygroup/native-ossl
+#   make copr-chain-build COPR=myuser/native-ossl COPR_OPTS="--chroot fedora-42-x86_64 --wait"
+
+COPR      ?=
+COPR_OPTS ?=
+
+copr-chain-build:
+	@test -n "$(COPR)" || \
+	    { echo "ERROR: set COPR=<project>  e.g. make copr-chain-build COPR=@mygroup/native-ossl" >&2; exit 1; }
+	bash $(CURDIR)/copr-chain-build.sh \
+	    --srpm-dir $(CURDIR) \
+	    $(COPR_OPTS) \
+	    $(COPR)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # clean

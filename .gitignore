@@ -2,3 +2,5 @@
 /target-*
 docs/book/*
 .worktrees/
+__pycache__/
+native-ossl-report.html

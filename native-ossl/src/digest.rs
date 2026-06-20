@@ -190,40 +190,20 @@ impl DigestCtx {
     /// initialised or the algorithm does not support serialization).
     #[cfg(ossl_v400)]
     pub fn serialize(&self) -> Result<Vec<u8>, ErrorStack> {
-        let mut ptr: *mut u8 = std::ptr::null_mut();
         let mut len: usize = 0;
-        // SAFETY:
-        // - self.ptr is non-null (constructor invariant)
-        // - addr_of_mut!(ptr) and addr_of_mut!(len) are valid out-params;
-        //   EVP_MD_CTX_serialize writes the OPENSSL_malloc'd buffer address
-        //   and its byte count to them on success
-        // - &self ensures no concurrent mutation of the context during this call
-        let rc = unsafe {
-            sys::EVP_MD_CTX_serialize(
-                self.ptr,
-                std::ptr::addr_of_mut!(ptr).cast(),
-                std::ptr::addr_of_mut!(len),
-            )
-        };
+        // First call with NULL out to query the required buffer size.
+        let rc = unsafe { sys::EVP_MD_CTX_serialize(self.ptr, std::ptr::null_mut(), &raw mut len) };
         if rc != 1 {
             return Err(ErrorStack::drain());
         }
-        // SAFETY:
-        // - ptr is non-null on success (EVP_MD_CTX_serialize guarantees this
-        //   when it returns 1)
-        // - ptr points to `len` initialised bytes allocated by OPENSSL_malloc;
-        //   they are valid and exclusively owned by us at this point
-        // - slice::from_raw_parts requires the pointer to be non-null and
-        //   valid for `len` bytes, both of which hold here
-        let vec = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        // SAFETY:
-        // - ptr was allocated by OPENSSL_malloc inside EVP_MD_CTX_serialize
-        // - CRYPTO_free is the real function that the OPENSSL_free macro expands
-        //   to; bindgen cannot bind macros, so we call CRYPTO_free directly
-        // - the cast to *mut _ (void*) is safe for any byte pointer
-        // - the file/line advisory args follow the same convention as x509.rs
-        unsafe { sys::CRYPTO_free(ptr.cast(), c"digest.rs".as_ptr(), 0) };
-        Ok(vec)
+        let mut buf = vec![0u8; len];
+        // Second call with the allocated buffer to write the serialized state.
+        let rc = unsafe { sys::EVP_MD_CTX_serialize(self.ptr, buf.as_mut_ptr(), &raw mut len) };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        buf.truncate(len);
+        Ok(buf)
     }
 
     /// Restore a digest context from bytes produced by [`DigestCtx::serialize`].

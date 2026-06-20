@@ -299,7 +299,7 @@ impl X509 {
         // get0: does not increment ref count; valid while self is alive.
         // OpenSSL 4.x made this return `*const`; cast is safe — we never
         // mutate through the borrowed pointer.
-        let ptr = unsafe { sys::X509_get_subject_name(self.ptr) }.cast();
+        let ptr = unsafe { sys::X509_get_subject_name(self.ptr) };
         X509Name {
             ptr,
             _owner: PhantomData,
@@ -309,7 +309,7 @@ impl X509 {
     /// Issuer distinguished name (borrowed).
     #[must_use]
     pub fn issuer_name(&self) -> X509Name<'_> {
-        let ptr = unsafe { sys::X509_get_issuer_name(self.ptr) }.cast();
+        let ptr = unsafe { sys::X509_get_issuer_name(self.ptr) };
         X509Name {
             ptr,
             _owner: PhantomData,
@@ -547,7 +547,7 @@ impl X509 {
     pub fn extension(&self, idx: usize) -> Option<X509Extension<'_>> {
         let idx_i32 = i32::try_from(idx).ok()?;
         // OpenSSL 4.x returns *const; cast is safe — borrowed, never mutated.
-        let ptr = unsafe { sys::X509_get_ext(self.ptr, idx_i32) }.cast::<sys::X509_EXTENSION>();
+        let ptr = unsafe { sys::X509_get_ext(self.ptr, idx_i32) };
         if ptr.is_null() {
             None
         } else {
@@ -567,7 +567,7 @@ impl X509 {
         if idx < 0 {
             return None;
         }
-        let ptr = unsafe { sys::X509_get_ext(self.ptr, idx) }.cast::<sys::X509_EXTENSION>();
+        let ptr = unsafe { sys::X509_get_ext(self.ptr, idx) };
         if ptr.is_null() {
             None
         } else {
@@ -785,7 +785,7 @@ impl X509 {
 
 /// A borrowed distinguished name (`X509_NAME*`) tied to its owning `X509`.
 pub struct X509Name<'cert> {
-    ptr: *mut sys::X509_NAME,
+    ptr: *const sys::X509_NAME,
     _owner: PhantomData<&'cert X509>,
 }
 
@@ -810,8 +810,7 @@ impl X509Name<'_> {
     pub fn entry(&self, idx: usize) -> Option<X509NameEntry<'_>> {
         let idx_i32 = i32::try_from(idx).ok()?;
         // OpenSSL 4.x returns *const; cast is safe — borrowed, never mutated.
-        let ptr =
-            unsafe { sys::X509_NAME_get_entry(self.ptr, idx_i32) }.cast::<sys::X509_NAME_ENTRY>();
+        let ptr = unsafe { sys::X509_NAME_get_entry(self.ptr, idx_i32) };
         if ptr.is_null() {
             None
         } else {
@@ -903,7 +902,7 @@ impl X509Name<'_> {
 
 /// A borrowed entry within an [`X509Name`].
 pub struct X509NameEntry<'name> {
-    ptr: *mut sys::X509_NAME_ENTRY,
+    ptr: *const sys::X509_NAME_ENTRY,
     _owner: PhantomData<&'name ()>,
 }
 
@@ -941,7 +940,7 @@ impl X509NameEntry<'_> {
 
 /// A borrowed extension within an [`X509`] certificate.
 pub struct X509Extension<'cert> {
-    ptr: *mut sys::X509_EXTENSION,
+    ptr: *const sys::X509_EXTENSION,
     _owner: PhantomData<&'cert X509>,
 }
 
@@ -958,7 +957,7 @@ impl X509Extension<'_> {
     /// NID of this extension (e.g. `NID_subject_key_identifier`).
     #[must_use]
     pub fn nid(&self) -> i32 {
-        let obj = unsafe { sys::X509_EXTENSION_get_object(self.ptr) };
+        let obj = unsafe { sys::X509_EXTENSION_get_object(self.ptr.cast_mut()) };
         unsafe { sys::OBJ_obj2nid(obj) }
     }
 
@@ -973,7 +972,7 @@ impl X509Extension<'_> {
     /// The slice is valid as long as the owning certificate is alive.
     #[must_use]
     pub fn data(&self) -> &[u8] {
-        let asn1 = unsafe { sys::X509_EXTENSION_get_data(self.ptr) };
+        let asn1 = unsafe { sys::X509_EXTENSION_get_data(self.ptr.cast_mut()) };
         if asn1.is_null() {
             return &[];
         }
@@ -1751,7 +1750,7 @@ impl X509Crl {
     pub fn issuer_name(&self) -> X509Name<'_> {
         let ptr = unsafe { sys::X509_CRL_get_issuer(self.ptr) };
         X509Name {
-            ptr: ptr.cast(),
+            ptr,
             _owner: PhantomData,
         }
     }

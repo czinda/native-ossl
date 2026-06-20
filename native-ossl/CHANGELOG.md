@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.11] — 2026-06-20
+
+### Fixed
+
+- Use two-call pattern for EVP_MD_CTX_serialize
+- Adapt x509 borrowed wrappers to OpenSSL 4.0 const-correct getters
+
 ## [0.1.10] — 2026-06-12
 
 ### Added

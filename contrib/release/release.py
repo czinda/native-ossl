@@ -602,6 +602,29 @@ def bump_dep_version_specs(root: Path, new_version: str) -> list[Path]:
     return changed
 
 
+def bump_spec_versions(root: Path, new_version: str) -> list[Path]:
+    """
+    Update Version: fields in RPM spec files (rust-<crate>.spec) found
+    in workspace member directories.
+
+    Returns the list of changed files.
+    """
+    changed: list[Path] = []
+    for spec in sorted(root.rglob("*.spec")):
+        if any(part in ("target", ".cargo", "vendor", ".worktrees") for part in spec.parts):
+            continue
+        text = spec.read_text()
+        new_text = re.sub(
+            r'^(Version:\s+)\S+',
+            lambda m: m.group(1) + new_version,
+            text, count=1, flags=re.MULTILINE,
+        )
+        if new_text != text:
+            spec.write_text(new_text)
+            changed.append(spec)
+    return changed
+
+
 def update_changelog(
     path: Path,
     new_version: str,
@@ -1044,7 +1067,12 @@ def main() -> None:
         if dep_tomls:
             for p in dep_tomls:
                 ok(f"{p.relative_to(root)}: dep version specs → \"{new_version}\"")
-        changed_tomls = crate_tomls + dep_tomls
+
+        spec_files = bump_spec_versions(root, new_version)
+        for p in spec_files:
+            ok(f"{p.relative_to(root)}: Version → {new_version}")
+
+        changed_tomls = crate_tomls + dep_tomls + spec_files
     else:
         changed_tomls = []
 

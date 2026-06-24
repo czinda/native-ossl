@@ -53,6 +53,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: |
+            target/debug/.fingerprint
             target/debug/deps
             target/debug/build
             target/debug/examples
@@ -123,6 +124,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: |
+            target/debug/.fingerprint
             target/debug/deps
             target/debug/build
             target/debug/examples
@@ -156,6 +158,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: |
+            target/debug/.fingerprint
             target/debug/deps
             target/debug/build
             target/debug/examples
@@ -189,6 +192,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: |
+            target/debug/.fingerprint
             target/debug/deps
             target/debug/build
             target/debug/examples

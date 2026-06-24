@@ -647,6 +647,7 @@ fn allow_x509_advanced_syms(mut b: bindgen::Builder) -> bindgen::Builder {
         "X509_STORE_add_cert",
         "X509_STORE_add_crl",
         "X509_STORE_set_flags",
+        "X509_STORE_set_default_paths",
         "X509_STORE_CTX_new",
         "X509_STORE_CTX_free",
         "X509_STORE_CTX_cleanup",

@@ -544,7 +544,7 @@ def bump_dep_version_specs(root: Path, new_version: str) -> list[Path]:
     changed: list[Path] = []
 
     for toml in sorted(root.rglob("Cargo.toml")):
-        if any(part in ("target", ".cargo", "vendor") for part in toml.parts):
+        if any(part in ("target", ".cargo", "vendor", ".worktrees") for part in toml.parts):
             continue
         text = toml.read_text()
         lines = text.splitlines(keepends=True)

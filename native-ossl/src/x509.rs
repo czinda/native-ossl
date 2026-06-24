@@ -1281,6 +1281,21 @@ impl X509Store {
         Ok(())
     }
 
+    /// Load the system default CA certificate paths into this store.
+    ///
+    /// Wraps `X509_STORE_set_default_paths`, which loads CA certificates from
+    /// the platform-specific default locations (e.g. hashed directory on
+    /// Fedora 44+, bundle file on older systems).
+    ///
+    /// # Errors
+    pub fn set_default_paths(&mut self) -> Result<(), ErrorStack> {
+        let rc = unsafe { sys::X509_STORE_set_default_paths(self.ptr) };
+        if rc != 1 {
+            return Err(ErrorStack::drain());
+        }
+        Ok(())
+    }
+
     /// Return the raw `X509_STORE*` pointer.
     #[must_use]
     pub(crate) fn as_ptr(&self) -> *mut sys::X509_STORE {

@@ -528,8 +528,8 @@ def bump_dep_version_specs(root: Path, new_version: str) -> list[Path]:
         path    = "../synta-certificate"
         version = "0.1.2"
 
-    A dep is considered workspace-internal when its path starts with '.' (i.e.
-    it is a relative path pointing inside the workspace).  The version spec is
+    A dep is considered workspace-internal when its path is a relative path
+    (does not start with '/') pointing inside the workspace.  The version spec is
     set to new_version regardless of its previous value, so patch-level bumps
     (0.1.2 → 0.1.3) are handled correctly even though the Cargo semver spec
     ('0.1') remains the same.
@@ -538,7 +538,7 @@ def bump_dep_version_specs(root: Path, new_version: str) -> list[Path]:
 
     Returns the list of changed files.
     """
-    _INLINE_WS_PATH = re.compile(r'\bpath\s*=\s*"\.[^"]*"')
+    _INLINE_WS_PATH = re.compile(r'\bpath\s*=\s*"(?!/)[^"]*"')
     _VER_SUB = re.compile(r'(\bversion\s*=\s*)"[^"]*"')
 
     changed: list[Path] = []
@@ -567,7 +567,7 @@ def bump_dep_version_specs(root: Path, new_version: str) -> list[Path]:
                 line = new_line
                 in_ws_section = True   # version may also appear on next line
 
-            elif re.match(r'^\s*path\s*=\s*"\.[^"]*"', line):
+            elif re.match(r'^\s*path\s*=\s*"(?!/)[^"]*"', line):
                 # Multi-line section: path= on its own line.
                 in_ws_section = True
 

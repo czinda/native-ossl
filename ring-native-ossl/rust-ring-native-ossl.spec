@@ -5,7 +5,7 @@
 %global crate ring-native-ossl
 
 Name:           rust-ring-native-ossl
-Version:        0.1.11
+Version:        0.1.12
 Release:        1%{?dist}
 Summary:        Ring-compatible API backed by native-ossl (OpenSSL)
 

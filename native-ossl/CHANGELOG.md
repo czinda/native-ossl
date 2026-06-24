@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.12] — 2026-06-24
+
+### Added
+
+- Add X509Store::set_default_paths wrapper
+- Update RPM spec files to 0.1.11
+
 ## [0.1.11] — 2026-06-20
 
 ### Fixed

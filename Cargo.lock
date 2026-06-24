@@ -81,7 +81,7 @@ checksum = "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
 
 [[package]]
 name = "encrypt-demo"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "native-ossl",
 ]
@@ -154,7 +154,7 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
 name = "native-ossl"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "log",
  "native-ossl-sys",
@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "native-ossl-sys"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "bindgen",
  "pkg-config",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "ring-native-ossl"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "native-ossl",
 ]
@@ -289,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "rustls-native-ossl"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "log",
  "native-ossl",

@@ -9,25 +9,35 @@
 use native_ossl::digest::DigestAlg;
 use native_ossl::pkey::{Pkey, Private, SignInit, Signer};
 use rustls::pki_types::PrivateKeyDer;
-use rustls::sign::{Signer as RustlsSigner, SigningKey};
 use rustls::Error;
-use rustls::{SignatureAlgorithm, SignatureScheme};
+
+use crate::compat::{RustlsSigner, SignatureScheme, SigningKey};
 use std::sync::Arc;
 
-/// Placeholder `SignatureAlgorithm` for ML-DSA keys.
-///
-/// rustls does not yet define a named variant for post-quantum signatures;
-/// this arbitrary value must be updated if rustls adds official ML-DSA support.
-/// TLS 1.3 negotiation uses `SignatureScheme`, not `SignatureAlgorithm`, so
-/// the exact value here does not affect the wire protocol.
-const ML_DSA_SIG_ALG: SignatureAlgorithm = SignatureAlgorithm::Unknown(0x09);
+#[cfg(not(feature = "rustls-0-24"))]
+use crate::compat::SignatureAlgorithm;
 
 /// Parse `der` as any supported key type, returning the first that succeeds.
 ///
 /// # Errors
 ///
 /// Returns [`rustls::Error`] if the key format is unsupported or parsing fails.
+#[cfg(not(feature = "rustls-0-24"))]
 pub fn any_supported_type(der: &PrivateKeyDer<'_>) -> Result<Arc<dyn SigningKey>, Error> {
+    any_supported_type_inner(der).map(|k| Arc::new(k) as Arc<dyn SigningKey>)
+}
+
+/// Parse `der` as any supported key type, returning the first that succeeds.
+///
+/// # Errors
+///
+/// Returns [`rustls::Error`] if the key format is unsupported or parsing fails.
+#[cfg(feature = "rustls-0-24")]
+pub fn any_supported_type(der: &PrivateKeyDer<'_>) -> Result<Box<dyn SigningKey>, Error> {
+    any_supported_type_inner(der).map(|k| Box::new(k) as Box<dyn SigningKey>)
+}
+
+fn any_supported_type_inner(der: &PrivateKeyDer<'_>) -> Result<OsslSigningKey, Error> {
     let key_bytes = match der {
         PrivateKeyDer::Pkcs8(d) => d.secret_pkcs8_der(),
         PrivateKeyDer::Sec1(d) => d.secret_sec1_der(),
@@ -40,18 +50,11 @@ pub fn any_supported_type(der: &PrivateKeyDer<'_>) -> Result<Arc<dyn SigningKey>
     let key = Pkey::<Private>::from_der(key_bytes)
         .map_err(|e| Error::General(format!("failed to parse private key: {e}")))?;
 
-    // Detect key type and determine supported signature schemes.
-    let (alg, schemes): (SignatureAlgorithm, &'static [SignatureScheme]) = if key.is_a(c"EC") {
+    let schemes: &'static [SignatureScheme] = if key.is_a(c"EC") {
         let bits = key.bits();
         match bits {
-            256 => (
-                SignatureAlgorithm::ECDSA,
-                &[SignatureScheme::ECDSA_NISTP256_SHA256],
-            ),
-            384 => (
-                SignatureAlgorithm::ECDSA,
-                &[SignatureScheme::ECDSA_NISTP384_SHA384],
-            ),
+            256 => &[SignatureScheme::ECDSA_NISTP256_SHA256],
+            384 => &[SignatureScheme::ECDSA_NISTP384_SHA384],
             _ => {
                 return Err(Error::General(format!(
                     "unsupported EC key size: {bits} bits"
@@ -59,39 +62,34 @@ pub fn any_supported_type(der: &PrivateKeyDer<'_>) -> Result<Arc<dyn SigningKey>
             }
         }
     } else if key.is_a(c"RSA") {
-        (
-            SignatureAlgorithm::RSA,
-            &[
-                SignatureScheme::RSA_PSS_SHA512,
-                SignatureScheme::RSA_PSS_SHA384,
-                SignatureScheme::RSA_PSS_SHA256,
-                SignatureScheme::RSA_PKCS1_SHA512,
-                SignatureScheme::RSA_PKCS1_SHA384,
-                SignatureScheme::RSA_PKCS1_SHA256,
-            ],
-        )
+        &[
+            SignatureScheme::RSA_PSS_SHA512,
+            SignatureScheme::RSA_PSS_SHA384,
+            SignatureScheme::RSA_PSS_SHA256,
+            SignatureScheme::RSA_PKCS1_SHA512,
+            SignatureScheme::RSA_PKCS1_SHA384,
+            SignatureScheme::RSA_PKCS1_SHA256,
+        ]
     } else if key.is_a(c"ED25519") {
-        (SignatureAlgorithm::ED25519, &[SignatureScheme::ED25519])
+        &[SignatureScheme::ED25519]
     } else if key.is_a(c"ML-DSA-44") {
-        (ML_DSA_SIG_ALG, &[SignatureScheme::ML_DSA_44])
+        &[SignatureScheme::ML_DSA_44]
     } else if key.is_a(c"ML-DSA-65") {
-        (ML_DSA_SIG_ALG, &[SignatureScheme::ML_DSA_65])
+        &[SignatureScheme::ML_DSA_65]
     } else if key.is_a(c"ML-DSA-87") {
-        (ML_DSA_SIG_ALG, &[SignatureScheme::ML_DSA_87])
+        &[SignatureScheme::ML_DSA_87]
     } else {
         return Err(Error::General("unsupported private key algorithm".into()));
     };
 
-    Ok(Arc::new(OsslSigningKey {
+    Ok(OsslSigningKey {
         key: Arc::new(key),
-        alg,
         schemes,
-    }))
+    })
 }
 
 struct OsslSigningKey {
     key: Arc<Pkey<Private>>,
-    alg: SignatureAlgorithm,
     schemes: &'static [SignatureScheme],
 }
 
@@ -104,15 +102,30 @@ impl SigningKey for OsslSigningKey {
         }))
     }
 
+    #[cfg(not(feature = "rustls-0-24"))]
     fn algorithm(&self) -> SignatureAlgorithm {
-        self.alg
+        self.schemes
+            .first()
+            .map_or(SignatureAlgorithm::Unknown(0), |s| match *s {
+                SignatureScheme::RSA_PKCS1_SHA256
+                | SignatureScheme::RSA_PKCS1_SHA384
+                | SignatureScheme::RSA_PKCS1_SHA512
+                | SignatureScheme::RSA_PSS_SHA256
+                | SignatureScheme::RSA_PSS_SHA384
+                | SignatureScheme::RSA_PSS_SHA512 => SignatureAlgorithm::RSA,
+                SignatureScheme::ECDSA_NISTP256_SHA256 | SignatureScheme::ECDSA_NISTP384_SHA384 => {
+                    SignatureAlgorithm::ECDSA
+                }
+                SignatureScheme::ED25519 => SignatureAlgorithm::ED25519,
+                _ => SignatureAlgorithm::Unknown(0),
+            })
     }
 
     fn public_key(&self) -> Option<rustls::pki_types::SubjectPublicKeyInfoDer<'static>> {
         match self.key.public_key_to_der() {
             Ok(spki) => Some(rustls::pki_types::SubjectPublicKeyInfoDer::from(spki)),
             Err(e) => {
-                log::error!("public_key_to_der failed for {:?} key: {e}", self.alg);
+                log::error!("public_key_to_der failed for {:?} key: {e}", self.schemes);
                 None
             }
         }
@@ -121,7 +134,7 @@ impl SigningKey for OsslSigningKey {
 
 impl std::fmt::Debug for OsslSigningKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "OsslSigningKey({:?})", self.alg)
+        write!(f, "OsslSigningKey({:?})", self.schemes)
     }
 }
 
@@ -130,8 +143,8 @@ struct OsslSigner {
     scheme: SignatureScheme,
 }
 
-impl RustlsSigner for OsslSigner {
-    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
+impl OsslSigner {
+    fn sign_inner(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
         let (digest_name, padding_params) = scheme_to_digest_and_params(self.scheme)?;
 
         let digest = if let Some(name) = digest_name {
@@ -154,6 +167,24 @@ impl RustlsSigner for OsslSigner {
         signer
             .sign_oneshot(message)
             .map_err(|e| Error::General(format!("sign: {e}")))
+    }
+}
+
+#[cfg(not(feature = "rustls-0-24"))]
+impl RustlsSigner for OsslSigner {
+    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
+        self.sign_inner(message)
+    }
+
+    fn scheme(&self) -> SignatureScheme {
+        self.scheme
+    }
+}
+
+#[cfg(feature = "rustls-0-24")]
+impl RustlsSigner for OsslSigner {
+    fn sign(self: Box<Self>, message: &[u8]) -> Result<Vec<u8>, Error> {
+        self.sign_inner(message)
     }
 
     fn scheme(&self) -> SignatureScheme {
@@ -180,7 +211,7 @@ fn scheme_to_digest_and_params(
     ),
     Error,
 > {
-    use rustls::SignatureScheme as S;
+    use crate::compat::SignatureScheme as S;
 
     match scheme {
         // ECDSA — use digest that matches the scheme.

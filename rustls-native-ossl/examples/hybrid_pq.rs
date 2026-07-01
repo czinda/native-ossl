@@ -13,14 +13,119 @@ use native_ossl::digest::DigestAlg;
 use native_ossl::kdf::HkdfBuilder;
 use native_ossl::pkey::{DecapCtx, EncapCtx, KeygenCtx, Pkey, Public};
 use native_ossl::x509::{X509Builder, X509NameOwned};
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
-use rustls::{
-    CertificateError, ClientConfig, DigitallySignedStruct, Error, ServerConfig, SignatureScheme,
-};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::{ClientConfig, Error, ServerConfig};
+#[cfg(feature = "rustls-0-24")]
+use std::io;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
+
+#[cfg(not(feature = "rustls-0-24"))]
+use {
+    rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+    rustls::pki_types::UnixTime,
+    rustls::{CertificateError, DigitallySignedStruct, SignatureScheme},
+};
+
+#[cfg(feature = "rustls-0-24")]
+use {
+    rustls::client::danger::{
+        HandshakeSignatureValid, PeerVerified, ServerIdentity, ServerVerifier,
+        SignatureVerificationInput,
+    },
+    rustls::crypto::SignatureScheme,
+    rustls::error::CertificateError,
+};
+
+// ── TLS stream wrapper for 0.24 (StreamOwned moved to rustls-util) ──────────
+// NOTE: A near-identical copy exists in tests/common/mod.rs (TlsStream).
+
+#[cfg(feature = "rustls-0-24")]
+struct TlsStreamWrapper<C: rustls::Connection> {
+    conn: C,
+    sock: TcpStream,
+}
+
+#[cfg(feature = "rustls-0-24")]
+impl<C: rustls::Connection> TlsStreamWrapper<C> {
+    fn new(conn: C, sock: TcpStream) -> Self {
+        Self { conn, sock }
+    }
+
+    fn do_handshake(&mut self) -> io::Result<()> {
+        while self.conn.is_handshaking() {
+            while self.conn.wants_write() {
+                self.conn.write_tls(&mut self.sock)?;
+            }
+            self.sock.flush()?;
+            if self.conn.is_handshaking() && self.conn.wants_read() {
+                if self.conn.read_tls(&mut self.sock)? == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "closed during handshake",
+                    ));
+                }
+                if let Err(e) = self.conn.process_new_packets() {
+                    while self.conn.wants_write() {
+                        let _ = self.conn.write_tls(&mut self.sock);
+                    }
+                    let _ = self.sock.flush();
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, e));
+                }
+            }
+        }
+        while self.conn.wants_write() {
+            self.conn.write_tls(&mut self.sock)?;
+        }
+        self.sock.flush()
+    }
+}
+
+#[cfg(feature = "rustls-0-24")]
+impl<C: rustls::Connection> Read for TlsStreamWrapper<C> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.do_handshake()?;
+        loop {
+            match self.conn.reader().read(buf) {
+                Ok(0) => return Ok(0),
+                Ok(n) => return Ok(n),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e),
+            }
+            if self.conn.read_tls(&mut self.sock)? == 0 {
+                return Ok(0);
+            }
+            if let Err(e) = self.conn.process_new_packets() {
+                while self.conn.wants_write() {
+                    let _ = self.conn.write_tls(&mut self.sock);
+                }
+                let _ = self.sock.flush();
+                return Err(io::Error::new(io::ErrorKind::InvalidData, e));
+            }
+            while self.conn.wants_write() {
+                self.conn.write_tls(&mut self.sock)?;
+            }
+            self.sock.flush()?;
+        }
+    }
+}
+
+#[cfg(feature = "rustls-0-24")]
+impl<C: rustls::Connection> Write for TlsStreamWrapper<C> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.do_handshake()?;
+        self.conn.writer().write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.conn.writer().flush()?;
+        while self.conn.wants_write() {
+            self.conn.write_tls(&mut self.sock)?;
+        }
+        self.sock.flush()
+    }
+}
 
 // ── Crypto helpers ────────────────────────────────────────────────────────────
 
@@ -89,29 +194,37 @@ struct FingerprintVerifier {
     fingerprint: [u8; 32],
 }
 
-impl ServerCertVerifier for FingerprintVerifier {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        server_name: &ServerName<'_>,
-        _ocsp: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, Error> {
-        let got = sha256_of(end_entity.as_ref());
+impl FingerprintVerifier {
+    fn check_fingerprint(&self, end_entity: &[u8]) -> Result<(), Error> {
+        let got = sha256_of(end_entity);
         println!(
-            "[client] verifying cert for {server_name:?}: SHA-256 = {}",
+            "[client] verifying cert fingerprint: SHA-256 = {}",
             hex_encode(&got)
         );
         if got == self.fingerprint {
             println!("[client] cert fingerprint matches — server identity confirmed");
-            Ok(ServerCertVerified::assertion())
+            Ok(())
         } else {
             println!("[client] cert fingerprint MISMATCH — rejecting");
             Err(Error::InvalidCertificate(
                 CertificateError::ApplicationVerificationFailure,
             ))
         }
+    }
+}
+
+#[cfg(not(feature = "rustls-0-24"))]
+impl ServerCertVerifier for FingerprintVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, Error> {
+        self.check_fingerprint(end_entity.as_ref())?;
+        Ok(ServerCertVerified::assertion())
     }
 
     fn verify_tls12_signature(
@@ -144,6 +257,49 @@ impl ServerCertVerifier for FingerprintVerifier {
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         vec![SignatureScheme::ED25519]
+    }
+}
+
+#[cfg(feature = "rustls-0-24")]
+impl ServerVerifier for FingerprintVerifier {
+    fn verify_identity(&self, identity: &ServerIdentity<'_>) -> Result<PeerVerified, Error> {
+        match &identity.identity {
+            rustls::crypto::Identity::X509(cert_id) => {
+                self.check_fingerprint(cert_id.end_entity.as_ref())?;
+            }
+            _ => {
+                return Err(Error::General(
+                    "only X.509 certificate identity is supported".into(),
+                ));
+            }
+        }
+        Ok(PeerVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        input: &SignatureVerificationInput<'_>,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        rustls::crypto::verify_tls12_signature(input, &rustls_native_ossl::SUPPORTED_SIG_ALGS)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        input: &SignatureVerificationInput<'_>,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        rustls::crypto::verify_tls13_signature(input, &rustls_native_ossl::SUPPORTED_SIG_ALGS)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        vec![SignatureScheme::ED25519]
+    }
+
+    fn request_ocsp_response(&self) -> bool {
+        false
+    }
+
+    fn hash_config(&self, h: &mut dyn std::hash::Hasher) {
+        h.write(&self.fingerprint);
     }
 }
 
@@ -187,6 +343,7 @@ fn build_server_cfg() -> Result<(Arc<ServerConfig>, [u8; 32]), Box<dyn std::erro
     let tls_cert = CertificateDer::from(cert_der);
     let tls_key = PrivateKeyDer::Pkcs8(pkcs8.into());
 
+    #[cfg(not(feature = "rustls-0-24"))]
     let server_cfg = Arc::new(
         ServerConfig::builder_with_provider(rustls_native_ossl::default_provider().into())
             .with_safe_default_protocol_versions()
@@ -195,6 +352,19 @@ fn build_server_cfg() -> Result<(Arc<ServerConfig>, [u8; 32]), Box<dyn std::erro
             .with_single_cert(vec![tls_cert], tls_key)
             .expect("with_single_cert"),
     );
+    #[cfg(feature = "rustls-0-24")]
+    let server_cfg = {
+        let identity = Arc::new(
+            rustls::crypto::Identity::from_cert_chain(vec![tls_cert])
+                .expect("Identity::from_cert_chain"),
+        );
+        Arc::new(
+            ServerConfig::builder(rustls_native_ossl::default_provider().into())
+                .with_no_client_auth()
+                .with_single_cert(identity, tls_key)
+                .expect("with_single_cert"),
+        )
+    };
     println!("[setup] ServerConfig ready (provider: rustls-native-ossl / OpenSSL)");
     Ok((server_cfg, fingerprint))
 }
@@ -207,7 +377,10 @@ fn run_server(server_cfg: Arc<ServerConfig>, listener: Arc<TcpListener>) -> [u8;
     println!("[server] TCP connection accepted from {peer}");
 
     let conn = rustls::ServerConnection::new(server_cfg).expect("ServerConnection::new");
+    #[cfg(not(feature = "rustls-0-24"))]
     let mut tls = rustls::StreamOwned::new(conn, tcp);
+    #[cfg(feature = "rustls-0-24")]
+    let mut tls = TlsStreamWrapper::new(conn, tcp);
 
     println!("[server] waiting for TLS handshake + client ML-KEM-768 public key…");
     let spki = recv_frame(&mut tls);
@@ -244,6 +417,7 @@ fn run_server(server_cfg: Arc<ServerConfig>, listener: Arc<TcpListener>) -> [u8;
 /// Client body: connect, send ML-KEM-768 pubkey, receive ciphertext, decapsulate,
 /// and return the derived hybrid session key.
 fn run_client(port: u16, fingerprint: [u8; 32]) -> [u8; 32] {
+    #[cfg(not(feature = "rustls-0-24"))]
     let client_cfg = Arc::new(
         ClientConfig::builder_with_provider(rustls_native_ossl::default_provider().into())
             .with_safe_default_protocol_versions()
@@ -252,12 +426,29 @@ fn run_client(port: u16, fingerprint: [u8; 32]) -> [u8; 32] {
             .with_custom_certificate_verifier(Arc::new(FingerprintVerifier { fingerprint }))
             .with_no_client_auth(),
     );
+    #[cfg(feature = "rustls-0-24")]
+    let client_cfg = Arc::new(
+        ClientConfig::builder(rustls_native_ossl::default_provider().into())
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(FingerprintVerifier { fingerprint }))
+            .with_no_client_auth()
+            .expect("with_no_client_auth"),
+    );
 
     let tcp = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     let server_name = ServerName::try_from("hybrid-pq-server").expect("ServerName");
+    #[cfg(not(feature = "rustls-0-24"))]
     let conn =
         rustls::ClientConnection::new(client_cfg, server_name).expect("ClientConnection::new");
+    #[cfg(feature = "rustls-0-24")]
+    let conn = client_cfg
+        .connect(server_name.to_owned())
+        .build()
+        .expect("ClientConnection");
+    #[cfg(not(feature = "rustls-0-24"))]
     let mut tls = rustls::StreamOwned::new(conn, tcp);
+    #[cfg(feature = "rustls-0-24")]
+    let mut tls = TlsStreamWrapper::new(conn, tcp);
 
     println!("[client] generating ML-KEM-768 keypair…");
     let ml_kem_priv = KeygenCtx::new(c"ML-KEM-768")

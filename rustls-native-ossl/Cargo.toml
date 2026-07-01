@@ -8,7 +8,8 @@ repository  = "https://codeberg.org/abbra/native-ossl"
 
 [features]
 default = ["tls12"]
-tls12   = ["rustls/tls12"]
+tls12 = ["rustls/tls12"]
+rustls-0-24 = []
 
 [dependencies]
 log.workspace = true

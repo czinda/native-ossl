@@ -107,7 +107,7 @@ impl SigningKey for OsslSigningKey {
         match self.key.public_key_to_der() {
             Ok(spki) => Some(rustls::pki_types::SubjectPublicKeyInfoDer::from(spki)),
             Err(e) => {
-                eprintln!("public_key_to_der failed: {e}");
+                log::error!("public_key_to_der failed for {:?} key: {e}", self.alg);
                 None
             }
         }

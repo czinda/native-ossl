@@ -65,8 +65,8 @@ mod tls13;
 mod verify;
 
 pub use cert_verifier::{
-    CertChainVerifier, OsslChainVerifier, OsslClientCertVerifier, OsslClientCertVerifierBuilder,
-    OsslServerCertVerifier, OsslServerCertVerifierBuilder,
+    verify_ml_dsa_tls13_signature, CertChainVerifier, OsslChainVerifier, OsslClientCertVerifier,
+    OsslClientCertVerifierBuilder, OsslServerCertVerifier, OsslServerCertVerifierBuilder,
 };
 pub use verify::SUPPORTED_SIG_ALGS;
 

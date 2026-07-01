@@ -13,6 +13,14 @@ use rustls::Error;
 use rustls::{SignatureAlgorithm, SignatureScheme};
 use std::sync::Arc;
 
+/// Placeholder `SignatureAlgorithm` for ML-DSA keys.
+///
+/// rustls does not yet define a named variant for post-quantum signatures;
+/// this arbitrary value must be updated if rustls adds official ML-DSA support.
+/// TLS 1.3 negotiation uses `SignatureScheme`, not `SignatureAlgorithm`, so
+/// the exact value here does not affect the wire protocol.
+const ML_DSA_SIG_ALG: SignatureAlgorithm = SignatureAlgorithm::Unknown(0x09);
+
 /// Parse `der` as any supported key type, returning the first that succeeds.
 pub fn any_supported_type(der: &PrivateKeyDer<'_>) -> Result<Arc<dyn SigningKey>, Error> {
     let key_bytes = match der {
@@ -59,6 +67,12 @@ pub fn any_supported_type(der: &PrivateKeyDer<'_>) -> Result<Arc<dyn SigningKey>
         )
     } else if key.is_a(c"ED25519") {
         (SignatureAlgorithm::ED25519, &[SignatureScheme::ED25519])
+    } else if key.is_a(c"ML-DSA-44") {
+        (ML_DSA_SIG_ALG, &[SignatureScheme::ML_DSA_44])
+    } else if key.is_a(c"ML-DSA-65") {
+        (ML_DSA_SIG_ALG, &[SignatureScheme::ML_DSA_65])
+    } else if key.is_a(c"ML-DSA-87") {
+        (ML_DSA_SIG_ALG, &[SignatureScheme::ML_DSA_87])
     } else {
         return Err(Error::General("unsupported private key algorithm".into()));
     };
@@ -168,8 +182,8 @@ fn scheme_to_digest_and_params(
         S::ECDSA_NISTP256_SHA256 => Ok((Some(c"SHA2-256"), None)),
         S::ECDSA_NISTP384_SHA384 => Ok((Some(c"SHA2-384"), None)),
 
-        // Ed25519 — no separate digest; OpenSSL handles it internally.
-        S::ED25519 => Ok((None, None)),
+        // Ed25519 and ML-DSA are self-hashing; no pre-hash digest.
+        S::ED25519 | S::ML_DSA_44 | S::ML_DSA_65 | S::ML_DSA_87 => Ok((None, None)),
 
         // RSA-PSS — needs padding=pss, saltlen=digest, and a digest.
         S::RSA_PSS_SHA256 => rsa_pss_params(c"SHA2-256"),

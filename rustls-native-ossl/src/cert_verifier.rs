@@ -504,7 +504,14 @@ fn is_ml_dsa(scheme: SignatureScheme) -> bool {
 /// Requires OpenSSL 3.3 or later (built with ML-DSA / FIPS 204 support).
 /// If the OpenSSL build does not recognise the key type, `EVP_DigestVerify`
 /// will return an error that propagates as [`rustls::Error::General`].
-fn verify_ml_dsa_tls13_signature(
+///
+/// # Errors
+///
+/// Returns [`Error::General`] if the certificate cannot be parsed, the public
+/// key cannot be extracted, or the OpenSSL verifier fails to initialise.
+/// Returns [`Error::InvalidCertificate(BadSignature)`](CertificateError::BadSignature)
+/// if the signature does not verify.
+pub fn verify_ml_dsa_tls13_signature(
     message: &[u8],
     cert: &CertificateDer<'_>,
     dss: &DigitallySignedStruct,

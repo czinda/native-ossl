@@ -6,10 +6,12 @@
 //! uncompressed point format (leading `0x04` byte) before the ECDH operation
 //! is attempted.
 
+use crate::compat::{
+    ActiveKeyExchange, NamedGroup, PeerMisbehaved, SharedSecret, SupportedKxGroup,
+};
 use native_ossl::params::ParamBuilder;
 use native_ossl::pkey::{DeriveCtx, KeygenCtx, Pkey, Private, Public};
-use rustls::crypto::{ActiveKeyExchange, SharedSecret, SupportedKxGroup};
-use rustls::{Error, NamedGroup, PeerMisbehaved};
+use rustls::Error;
 
 // ── SPKI headers for raw-to-SPKI reconstruction ──────────────────────────────
 
@@ -84,8 +86,8 @@ struct OsslKxGroup {
     pub_key_validator: fn(&[u8]) -> bool,
 }
 
-impl SupportedKxGroup for OsslKxGroup {
-    fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
+impl OsslKxGroup {
+    fn start_exchange(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
         let mut ctx = KeygenCtx::new(self.keygen_name)
             .map_err(|e| Error::General(format!("KeygenCtx::new: {e}")))?;
 
@@ -102,7 +104,6 @@ impl SupportedKxGroup for OsslKxGroup {
             .generate()
             .map_err(|e| Error::General(format!("keygen: {e}")))?;
 
-        // Extract raw public key bytes: get SPKI DER then skip the known fixed header.
         let spki = priv_key
             .public_key_to_der()
             .map_err(|e| Error::General(format!("public_key_to_der: {e}")))?;
@@ -119,13 +120,36 @@ impl SupportedKxGroup for OsslKxGroup {
             pub_key_validator: self.pub_key_validator,
         }))
     }
+}
+
+#[cfg(not(feature = "rustls-0-24"))]
+impl SupportedKxGroup for OsslKxGroup {
+    fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
+        self.start_exchange()
+    }
 
     fn name(&self) -> NamedGroup {
         self.name
     }
 
     fn fips(&self) -> bool {
-        false
+        crate::compat::FIPS_NOT_VALIDATED
+    }
+}
+
+#[cfg(feature = "rustls-0-24")]
+impl SupportedKxGroup for OsslKxGroup {
+    fn start(&self) -> Result<crate::compat::StartedKeyExchange, Error> {
+        self.start_exchange()
+            .map(crate::compat::StartedKeyExchange::Single)
+    }
+
+    fn name(&self) -> NamedGroup {
+        self.name
+    }
+
+    fn fips(&self) -> crate::compat::FipsReturn {
+        crate::compat::FIPS_NOT_VALIDATED
     }
 }
 
@@ -160,9 +184,10 @@ impl ActiveKeyExchange for OsslKeyExchange {
 
         let mut derive = DeriveCtx::new(&self.priv_key)
             .map_err(|e| Error::General(format!("DeriveCtx::new: {e}")))?;
-        derive
-            .set_peer(&peer_key)
-            .map_err(|_| PeerMisbehaved::InvalidKeyShare)?;
+        derive.set_peer(&peer_key).map_err(|e| {
+            log::debug!("ECDH set_peer: {e}");
+            PeerMisbehaved::InvalidKeyShare
+        })?;
 
         let len = derive
             .derive_len()
@@ -170,7 +195,7 @@ impl ActiveKeyExchange for OsslKeyExchange {
         let mut secret = vec![0u8; len];
         derive
             .derive(&mut secret)
-            .map_err(|_| Error::DecryptError)?;
+            .map_err(|e| Error::General(format!("ECDH derive failed: {e}")))?;
 
         Ok(SharedSecret::from(secret.as_slice()))
     }

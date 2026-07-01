@@ -7,7 +7,10 @@
 
 use native_ossl::digest::{DigestAlg, DigestCtx};
 use rustls::crypto::hash;
+#[cfg(not(feature = "rustls-0-24"))]
 use rustls::crypto::hash::HashAlgorithm;
+#[cfg(feature = "rustls-0-24")]
+use rustls::crypto::HashAlgorithm;
 use std::ffi::CStr;
 
 /// SHA-256 hash algorithm.
@@ -30,22 +33,33 @@ pub(crate) struct OsslHash {
     output_len: usize,
 }
 
+/// # Panics
+///
+/// Methods on this type panic if OpenSSL fails to provide the requested
+/// digest algorithm.  The `Hash` trait does not return `Result`, so errors
+/// cannot be propagated.
 impl hash::Hash for OsslHash {
     fn start(&self) -> Box<dyn hash::Context> {
-        let digest_alg = DigestAlg::fetch(self.name, None)
-            .unwrap_or_else(|e| panic!("OpenSSL digest algorithm unavailable: {e}"));
-        let ctx = digest_alg
-            .new_context()
-            .unwrap_or_else(|e| panic!("EVP_MD_CTX_new failed: {e}"));
+        let digest_alg = DigestAlg::fetch(self.name, None).unwrap_or_else(|e| {
+            log::error!("OpenSSL digest algorithm unavailable: {e}");
+            panic!("OpenSSL digest algorithm unavailable: {e}")
+        });
+        let ctx = digest_alg.new_context().unwrap_or_else(|e| {
+            log::error!("EVP_MD_CTX_new failed: {e}");
+            panic!("EVP_MD_CTX_new failed: {e}")
+        });
         Box::new(OsslHashCtx(ctx))
     }
 
     fn hash(&self, data: &[u8]) -> hash::Output {
-        let alg = DigestAlg::fetch(self.name, None)
-            .unwrap_or_else(|e| panic!("OpenSSL digest algorithm unavailable: {e}"));
-        let bytes = alg
-            .digest_to_vec(data)
-            .unwrap_or_else(|e| panic!("EVP_Digest failed: {e}"));
+        let alg = DigestAlg::fetch(self.name, None).unwrap_or_else(|e| {
+            log::error!("OpenSSL digest algorithm unavailable: {e}");
+            panic!("OpenSSL digest algorithm unavailable: {e}")
+        });
+        let bytes = alg.digest_to_vec(data).unwrap_or_else(|e| {
+            log::error!("EVP_Digest failed: {e}");
+            panic!("EVP_Digest failed: {e}")
+        });
         hash::Output::new(&bytes)
     }
 

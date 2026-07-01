@@ -29,7 +29,7 @@
 //!
 //! # Example
 //!
-//! ```rust,no_run
+//! ```rust,ignore
 //! use std::sync::Arc;
 //! use rustls::ClientConfig;
 //! use rustls_native_ossl::cert_verifier::OsslServerCertVerifier;
@@ -54,12 +54,26 @@ use std::sync::Arc;
 
 use native_ossl::pkey::{SignInit, Verifier};
 use native_ossl::x509::{X509Store, X509StoreCtx, X509};
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
-use rustls::{CertificateError, DigitallySignedStruct, DistinguishedName, Error, SignatureScheme};
+use rustls::{DistinguishedName, Error};
 
+use crate::compat::{
+    CertificateError, CompatClientVerifier, CompatServerVerifier, DigitallySignedStruct,
+    HandshakeSignatureValid, SignatureScheme,
+};
 use crate::verify::SUPPORTED_SIG_ALGS;
+
+#[cfg(not(feature = "rustls-0-24"))]
+use crate::compat::{ClientCertVerified, ServerCertVerified};
+
+#[cfg(feature = "rustls-0-24")]
+use rustls::client::danger::{PeerVerified, ServerIdentity, SignatureVerificationInput};
+
+#[cfg(feature = "rustls-0-24")]
+use rustls::server::danger::ClientIdentity;
+
+#[cfg(feature = "rustls-0-24")]
+use rustls::SignerPublicKey;
 
 // ── CertChainVerifier trait ───────────────────────────────────────────────────
 
@@ -84,7 +98,7 @@ pub trait CertChainVerifier: Send + Sync + std::fmt::Debug {
     ///
     /// **Security note:** Passing `None` unconditionally in a server-cert
     /// verification context would silently skip hostname verification.
-    /// Only pass `None` from [`ClientCertVerifier`] implementations.
+    /// Only pass `None` from [`CompatClientVerifier`] implementations.
     ///
     /// # Errors
     ///
@@ -234,7 +248,7 @@ impl OsslServerCertVerifierBuilder {
     }
 }
 
-/// A rustls [`ServerCertVerifier`] backed by OpenSSL or a custom
+/// A rustls [`CompatServerVerifier`] backed by OpenSSL or a custom
 /// [`CertChainVerifier`].
 ///
 /// Chain validation is delegated to the [`CertChainVerifier`] supplied at
@@ -276,24 +290,15 @@ impl OsslServerCertVerifier {
     }
 }
 
-impl ServerCertVerifier for OsslServerCertVerifier {
-    /// # Security
-    ///
-    /// **OCSP stapling responses (`ocsp_response`) are accepted but not verified.**
-    /// Revocation is not checked regardless of the staple's content.  An operator
-    /// who requires revocation checking must implement [`CertChainVerifier`] and
-    /// enable `X509_V_FLAG_CRL_CHECK` on the underlying `X509_STORE`, or replace
-    /// this verifier entirely with one that validates OCSP responses.
-    fn verify_server_cert(
+impl OsslServerCertVerifier {
+    fn verify_server_chain(
         &self,
         end_entity: &CertificateDer<'_>,
         intermediates: &[CertificateDer<'_>],
         server_name: &ServerName<'_>,
         ocsp_response: &[u8],
         now: UnixTime,
-    ) -> Result<ServerCertVerified, Error> {
-        // OCSP stapling is accepted but not verified; revocation is not checked.
-        // A future release may add CRL/OCSP support.
+    ) -> Result<(), Error> {
         if !ocsp_response.is_empty() {
             log::warn!(
                 "verify_server_cert: OCSP stapling response ({} bytes) received but \
@@ -304,7 +309,27 @@ impl ServerCertVerifier for OsslServerCertVerifier {
         let ee = parse_cert(end_entity)?;
         let ints = parse_certs(intermediates)?;
         self.chain_verifier
-            .verify_chain(&ee, &ints, Some(server_name), now)?;
+            .verify_chain(&ee, &ints, Some(server_name), now)
+    }
+
+    fn verify_schemes() -> Vec<SignatureScheme> {
+        let mut schemes = SUPPORTED_SIG_ALGS.supported_schemes();
+        schemes.extend(ML_DSA_SCHEMES);
+        schemes
+    }
+}
+
+#[cfg(not(feature = "rustls-0-24"))]
+impl CompatServerVerifier for OsslServerCertVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, Error> {
+        self.verify_server_chain(end_entity, intermediates, server_name, ocsp_response, now)?;
         Ok(ServerCertVerified::assertion())
     }
 
@@ -331,9 +356,80 @@ impl ServerCertVerifier for OsslServerCertVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        let mut schemes = SUPPORTED_SIG_ALGS.supported_schemes();
-        schemes.extend(ML_DSA_SCHEMES);
-        schemes
+        Self::verify_schemes()
+    }
+}
+
+#[cfg(feature = "rustls-0-24")]
+impl CompatServerVerifier for OsslServerCertVerifier {
+    fn verify_identity(&self, identity: &ServerIdentity<'_>) -> Result<PeerVerified, Error> {
+        match &identity.identity {
+            rustls::crypto::Identity::X509(cert_id) => {
+                let intermediates: Vec<_> = cert_id.intermediates.clone();
+                self.verify_server_chain(
+                    &cert_id.end_entity,
+                    &intermediates,
+                    identity.server_name,
+                    identity.ocsp_response,
+                    identity.now,
+                )?;
+            }
+            _ => {
+                return Err(Error::General(
+                    "only X.509 certificate identity is supported".into(),
+                ));
+            }
+        }
+        Ok(PeerVerified::assertion())
+    }
+
+    // ML-DSA verification is version-agnostic: rustls calls verify_tls{12,13}_signature
+    // based on the negotiated TLS version, but the ML-DSA algorithm itself does not
+    // depend on TLS version.  We reuse verify_ml_dsa_tls13_signature for both paths.
+    fn verify_tls12_signature(
+        &self,
+        input: &SignatureVerificationInput<'_>,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        if is_ml_dsa(input.signature.scheme) {
+            match input.signer {
+                SignerPublicKey::X509(cert) => {
+                    verify_ml_dsa_tls13_signature(input.message, cert, input.signature)
+                }
+                _ => Err(Error::General("ML-DSA requires X.509 certificate".into())),
+            }
+        } else {
+            rustls::crypto::verify_tls12_signature(input, &SUPPORTED_SIG_ALGS)
+        }
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        input: &SignatureVerificationInput<'_>,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        if is_ml_dsa(input.signature.scheme) {
+            match input.signer {
+                SignerPublicKey::X509(cert) => {
+                    verify_ml_dsa_tls13_signature(input.message, cert, input.signature)
+                }
+                _ => Err(Error::General("ML-DSA requires X.509 certificate".into())),
+            }
+        } else {
+            rustls::crypto::verify_tls13_signature(input, &SUPPORTED_SIG_ALGS)
+        }
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        Self::verify_schemes()
+    }
+
+    fn request_ocsp_response(&self) -> bool {
+        false
+    }
+
+    fn hash_config(&self, h: &mut dyn std::hash::Hasher) {
+        h.write(b"OsslServerCertVerifier");
+        let ptr = Arc::as_ptr(&self.chain_verifier).cast::<()>() as usize;
+        h.write_usize(ptr);
     }
 }
 
@@ -376,7 +472,7 @@ impl OsslClientCertVerifierBuilder {
     }
 }
 
-/// A rustls [`ClientCertVerifier`] backed by OpenSSL or a custom
+/// A rustls [`CompatClientVerifier`] backed by OpenSSL or a custom
 /// [`CertChainVerifier`].
 ///
 /// Use [`OsslClientCertVerifier::builder`] to create one from CA certificates,
@@ -384,9 +480,9 @@ impl OsslClientCertVerifierBuilder {
 /// [`CertChainVerifier`].
 ///
 /// **Client authentication is mandatory** by default: the rustls default
-/// implementation of [`ClientCertVerifier::client_auth_mandatory`] returns
+/// implementation of [`CompatClientVerifier::client_auth_mandatory`] returns
 /// `true`, so the server will require a client certificate.  To make client
-/// auth optional, wrap the verifier in a custom `ClientCertVerifier` that
+/// auth optional, wrap the verifier in a custom `CompatClientVerifier` that
 /// overrides `client_auth_mandatory` to return `false`.
 #[derive(Debug)]
 pub struct OsslClientCertVerifier {
@@ -429,7 +525,27 @@ impl OsslClientCertVerifier {
     }
 }
 
-impl ClientCertVerifier for OsslClientCertVerifier {
+impl OsslClientCertVerifier {
+    fn verify_client_chain(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        now: UnixTime,
+    ) -> Result<(), Error> {
+        let ee = parse_cert(end_entity)?;
+        let ints = parse_certs(intermediates)?;
+        self.chain_verifier.verify_chain(&ee, &ints, None, now)
+    }
+
+    fn verify_schemes() -> Vec<SignatureScheme> {
+        let mut schemes = SUPPORTED_SIG_ALGS.supported_schemes();
+        schemes.extend(ML_DSA_SCHEMES);
+        schemes
+    }
+}
+
+#[cfg(not(feature = "rustls-0-24"))]
+impl CompatClientVerifier for OsslClientCertVerifier {
     fn root_hint_subjects(&self) -> &[DistinguishedName] {
         &self.root_hint_subjects
     }
@@ -440,9 +556,7 @@ impl ClientCertVerifier for OsslClientCertVerifier {
         intermediates: &[CertificateDer<'_>],
         now: UnixTime,
     ) -> Result<ClientCertVerified, Error> {
-        let ee = parse_cert(end_entity)?;
-        let ints = parse_certs(intermediates)?;
-        self.chain_verifier.verify_chain(&ee, &ints, None, now)?;
+        self.verify_client_chain(end_entity, intermediates, now)?;
         Ok(ClientCertVerified::assertion())
     }
 
@@ -469,9 +583,66 @@ impl ClientCertVerifier for OsslClientCertVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        let mut schemes = SUPPORTED_SIG_ALGS.supported_schemes();
-        schemes.extend(ML_DSA_SCHEMES);
-        schemes
+        Self::verify_schemes()
+    }
+}
+
+#[cfg(feature = "rustls-0-24")]
+impl CompatClientVerifier for OsslClientCertVerifier {
+    fn root_hint_subjects(&self) -> Arc<[DistinguishedName]> {
+        Arc::from(self.root_hint_subjects.as_slice())
+    }
+
+    fn verify_identity(&self, identity: &ClientIdentity<'_>) -> Result<PeerVerified, Error> {
+        match &identity.identity {
+            rustls::crypto::Identity::X509(cert_id) => {
+                let intermediates: Vec<_> = cert_id.intermediates.clone();
+                self.verify_client_chain(&cert_id.end_entity, &intermediates, identity.now)?;
+            }
+            _ => {
+                return Err(Error::General(
+                    "only X.509 certificate identity is supported".into(),
+                ));
+            }
+        }
+        Ok(PeerVerified::assertion())
+    }
+
+    // ML-DSA verification is version-agnostic (see OsslServerCertVerifier comment)
+    fn verify_tls12_signature(
+        &self,
+        input: &SignatureVerificationInput<'_>,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        if is_ml_dsa(input.signature.scheme) {
+            match input.signer {
+                SignerPublicKey::X509(cert) => {
+                    verify_ml_dsa_tls13_signature(input.message, cert, input.signature)
+                }
+                _ => Err(Error::General("ML-DSA requires X.509 certificate".into())),
+            }
+        } else {
+            rustls::crypto::verify_tls12_signature(input, &SUPPORTED_SIG_ALGS)
+        }
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        input: &SignatureVerificationInput<'_>,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        if is_ml_dsa(input.signature.scheme) {
+            match input.signer {
+                SignerPublicKey::X509(cert) => {
+                    verify_ml_dsa_tls13_signature(input.message, cert, input.signature)
+                }
+                _ => Err(Error::General("ML-DSA requires X.509 certificate".into())),
+            }
+        } else {
+            rustls::crypto::verify_tls13_signature(input, &SUPPORTED_SIG_ALGS)
+        }
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        Self::verify_schemes()
     }
 }
 
@@ -688,7 +859,7 @@ fn ossl_verify_error_to_rustls(err_code: i32) -> Error {
         X509_V_ERR_HOSTNAME_MISMATCH | X509_V_ERR_IP_ADDRESS_MISMATCH => {
             CertificateError::NotValidForName
         }
-        _ => CertificateError::Other(rustls::OtherError(Arc::new(OsslVerifyError(err_code)))),
+        _ => CertificateError::Other(crate::compat::other_error(OsslVerifyError(err_code))),
     })
 }
 
@@ -741,14 +912,65 @@ mod tests {
     use native_ossl::pkey::{KeygenCtx, Pkey, Private, Public};
     use native_ossl::x509::{X509Builder, X509NameOwned, X509Store};
     use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-    use rustls::{CertificateError, DistinguishedName, Error};
+    use rustls::{DistinguishedName, Error};
 
-    use rustls::client::danger::ServerCertVerifier as _;
-    use rustls::server::danger::ClientCertVerifier as _;
+    use crate::compat::CertificateError;
+    #[allow(unused_imports)]
+    use crate::compat::CompatClientVerifier as _;
+    #[allow(unused_imports)]
+    use crate::compat::CompatServerVerifier as _;
 
     use super::{
         CertChainVerifier, OsslChainVerifier, OsslClientCertVerifier, OsslServerCertVerifier,
     };
+
+    // ── version-abstraction test helpers ──────────────────────────────────
+
+    #[cfg(not(feature = "rustls-0-24"))]
+    fn call_verify_server(
+        v: &super::OsslServerCertVerifier,
+        ee: &CertificateDer<'_>,
+        ints: &[CertificateDer<'_>],
+        name: &ServerName<'_>,
+        ocsp: &[u8],
+        now: UnixTime,
+    ) -> Result<(), Error> {
+        v.verify_server_cert(ee, ints, name, ocsp, now)?;
+        Ok(())
+    }
+
+    #[cfg(feature = "rustls-0-24")]
+    fn call_verify_server(
+        v: &super::OsslServerCertVerifier,
+        ee: &CertificateDer<'_>,
+        ints: &[CertificateDer<'_>],
+        name: &ServerName<'_>,
+        _ocsp: &[u8],
+        now: UnixTime,
+    ) -> Result<(), Error> {
+        let mut chain = vec![ee.clone()];
+        chain.extend_from_slice(ints);
+        let identity = rustls::crypto::Identity::from_cert_chain(chain)
+            .map_err(|e| Error::General(format!("{e}")))?;
+        let server_id = rustls::client::danger::ServerIdentity::new(&identity, name, now);
+        v.verify_identity(&server_id)?;
+        Ok(())
+    }
+
+    #[cfg(not(feature = "rustls-0-24"))]
+    fn call_verify_client(
+        v: &super::OsslClientCertVerifier,
+        ee: &CertificateDer<'_>,
+        ints: &[CertificateDer<'_>],
+        now: UnixTime,
+    ) -> Result<(), Error> {
+        v.verify_client_cert(ee, ints, now)?;
+        Ok(())
+    }
+
+    // No call_verify_client for rustls 0.24: ClientIdentity is #[non_exhaustive]
+    // without a public constructor.  Client verification is tested via
+    // integration tests (tls13_client_auth_*) instead.
 
     // ── helpers ──────────────────────────────────────────────────────────────
 
@@ -1037,7 +1259,7 @@ kQIhAJMEiXauuyLtybgoIcdgIT7Fuo9qLBax1oF1aZFgwJY5\n\
             .build();
         let name = ServerName::try_from("example.com").unwrap().to_owned();
         let valid_time = UnixTime::since_unix_epoch(Duration::from_secs(SAN_CERT_VALID_TIME));
-        let result = verifier.verify_server_cert(&san_der, &[], &name, &[], valid_time);
+        let result = call_verify_server(&verifier, &san_der, &[], &name, &[], valid_time);
         assert!(
             result.is_ok(),
             "verify_server_cert must accept matching cert: {result:?}"
@@ -1046,15 +1268,13 @@ kQIhAJMEiXauuyLtybgoIcdgIT7Fuo9qLBax1oF1aZFgwJY5\n\
 
     #[test]
     fn server_verifier_builder_with_verifier() {
-        // Verify that the custom CertChainVerifier is actually dispatched when
-        // verify_server_cert is called (not just that construction succeeds).
         let san_cert = native_ossl::x509::X509::from_pem(SAN_CERT_PEM).unwrap();
         let san_der = CertificateDer::from(san_cert.to_der().unwrap());
         let inner = Arc::new(OsslChainVerifier::new(std::slice::from_ref(&san_der)).unwrap());
         let verifier = OsslServerCertVerifier::builder_with_verifier(inner).build();
         let name = ServerName::try_from("example.com").unwrap().to_owned();
         let valid_time = UnixTime::since_unix_epoch(Duration::from_secs(SAN_CERT_VALID_TIME));
-        let result = verifier.verify_server_cert(&san_der, &[], &name, &[], valid_time);
+        let result = call_verify_server(&verifier, &san_der, &[], &name, &[], valid_time);
         assert!(
             result.is_ok(),
             "builder_with_verifier must dispatch to the custom verifier: {result:?}"
@@ -1117,17 +1337,21 @@ kQIhAJMEiXauuyLtybgoIcdgIT7Fuo9qLBax1oF1aZFgwJY5\n\
         assert_eq!(verifier.root_hint_subjects().len(), 1);
     }
 
+    #[cfg(not(feature = "rustls-0-24"))]
     #[test]
     fn client_verifier_verify_client_cert() {
         // verify_client_cert exercises the full wiring from trait method through
         // parse_cert → verify_chain(server_name: None) path.
+        // Gated out under 0.24: ClientIdentity has no public constructor,
+        // so call_verify_client is a no-op; coverage comes from
+        // tls13_client_auth_* integration tests instead.
         let san_cert = native_ossl::x509::X509::from_pem(SAN_CERT_PEM).unwrap();
         let san_der = CertificateDer::from(san_cert.to_der().unwrap());
         let verifier = OsslClientCertVerifier::builder(std::slice::from_ref(&san_der))
             .unwrap()
             .build();
         let valid_time = UnixTime::since_unix_epoch(Duration::from_secs(SAN_CERT_VALID_TIME));
-        let result = verifier.verify_client_cert(&san_der, &[], valid_time);
+        let result = call_verify_client(&verifier, &san_der, &[], valid_time);
         assert!(
             result.is_ok(),
             "verify_client_cert must accept a trusted cert: {result:?}"
@@ -1381,9 +1605,7 @@ AytlcANBAPh1nIIBmR3n83vmYuLc5Po8FU/BvyRJU3/JNV7vY3mAFPUxrvU+yFn6\n\
         let bad_der = CertificateDer::from(vec![0xDE, 0xAD, 0xBE, 0xEF]);
         let name = ServerName::try_from("example.com").unwrap().to_owned();
         let valid_time = UnixTime::since_unix_epoch(Duration::from_secs(SAN_CERT_VALID_TIME));
-        let err = verifier
-            .verify_server_cert(&bad_der, &[], &name, &[], valid_time)
-            .unwrap_err();
+        let err = call_verify_server(&verifier, &bad_der, &[], &name, &[], valid_time).unwrap_err();
         assert!(
             matches!(err, Error::General(_)),
             "corrupt DER must produce Error::General, got {err:?}",
@@ -1391,6 +1613,7 @@ AytlcANBAPh1nIIBmR3n83vmYuLc5Po8FU/BvyRJU3/JNV7vY3mAFPUxrvU+yFn6\n\
     }
 
     #[test]
+    #[cfg(not(feature = "rustls-0-24"))]
     fn client_verifier_rejects_corrupt_end_entity_der() {
         let san_cert = native_ossl::x509::X509::from_pem(SAN_CERT_PEM).unwrap();
         let san_der = CertificateDer::from(san_cert.to_der().unwrap());
@@ -1399,9 +1622,7 @@ AytlcANBAPh1nIIBmR3n83vmYuLc5Po8FU/BvyRJU3/JNV7vY3mAFPUxrvU+yFn6\n\
             .build();
         let bad_der = CertificateDer::from(vec![0xDE, 0xAD, 0xBE, 0xEF]);
         let valid_time = UnixTime::since_unix_epoch(Duration::from_secs(SAN_CERT_VALID_TIME));
-        let err = verifier
-            .verify_client_cert(&bad_der, &[], valid_time)
-            .unwrap_err();
+        let err = call_verify_client(&verifier, &bad_der, &[], valid_time).unwrap_err();
         assert!(
             matches!(err, Error::General(_)),
             "corrupt DER must produce Error::General, got {err:?}",
@@ -1418,9 +1639,15 @@ AytlcANBAPh1nIIBmR3n83vmYuLc5Po8FU/BvyRJU3/JNV7vY3mAFPUxrvU+yFn6\n\
         let bad_intermediate = CertificateDer::from(vec![0xDE, 0xAD, 0xBE, 0xEF]);
         let name = ServerName::try_from("example.com").unwrap().to_owned();
         let valid_time = UnixTime::since_unix_epoch(Duration::from_secs(SAN_CERT_VALID_TIME));
-        let err = verifier
-            .verify_server_cert(&san_der, &[bad_intermediate], &name, &[], valid_time)
-            .unwrap_err();
+        let err = call_verify_server(
+            &verifier,
+            &san_der,
+            &[bad_intermediate],
+            &name,
+            &[],
+            valid_time,
+        )
+        .unwrap_err();
         assert!(
             matches!(err, Error::General(_)),
             "corrupt intermediate DER must produce Error::General, got {err:?}",
@@ -1559,9 +1786,8 @@ AytlcANBAPh1nIIBmR3n83vmYuLc5Po8FU/BvyRJU3/JNV7vY3mAFPUxrvU+yFn6\n\
             .build();
         let name = ServerName::try_from("example.com").unwrap().to_owned();
         let expired_time = UnixTime::since_unix_epoch(Duration::from_secs(SAN_CERT_EXPIRED_TIME));
-        let err = verifier
-            .verify_server_cert(&san_der, &[], &name, &[], expired_time)
-            .unwrap_err();
+        let err =
+            call_verify_server(&verifier, &san_der, &[], &name, &[], expired_time).unwrap_err();
         assert!(
             matches!(err, Error::InvalidCertificate(CertificateError::Expired)),
             "expired cert must produce Expired through verify_server_cert, got {err:?}",
@@ -1577,9 +1803,7 @@ AytlcANBAPh1nIIBmR3n83vmYuLc5Po8FU/BvyRJU3/JNV7vY3mAFPUxrvU+yFn6\n\
             .build();
         let name = ServerName::try_from("notexample.com").unwrap().to_owned();
         let valid_time = UnixTime::since_unix_epoch(Duration::from_secs(SAN_CERT_VALID_TIME));
-        let err = verifier
-            .verify_server_cert(&san_der, &[], &name, &[], valid_time)
-            .unwrap_err();
+        let err = call_verify_server(&verifier, &san_der, &[], &name, &[], valid_time).unwrap_err();
         assert!(
             matches!(err, Error::InvalidCertificate(CertificateError::NotValidForName)),
             "hostname mismatch must produce NotValidForName through verify_server_cert, got {err:?}",
@@ -1587,15 +1811,13 @@ AytlcANBAPh1nIIBmR3n83vmYuLc5Po8FU/BvyRJU3/JNV7vY3mAFPUxrvU+yFn6\n\
     }
 
     #[test]
+    #[cfg(not(feature = "rustls-0-24"))]
     fn client_verifier_rejects_untrusted_issuer() {
         let san_cert = native_ossl::x509::X509::from_pem(SAN_CERT_PEM).unwrap();
         let san_der = CertificateDer::from(san_cert.to_der().unwrap());
-        // Build a verifier backed by an *empty* trust store — no CA trusted.
         let verifier = OsslClientCertVerifier::builder(&[]).unwrap().build();
         let valid_time = UnixTime::since_unix_epoch(Duration::from_secs(SAN_CERT_VALID_TIME));
-        let err = verifier
-            .verify_client_cert(&san_der, &[], valid_time)
-            .unwrap_err();
+        let err = call_verify_client(&verifier, &san_der, &[], valid_time).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -1606,6 +1828,7 @@ AytlcANBAPh1nIIBmR3n83vmYuLc5Po8FU/BvyRJU3/JNV7vY3mAFPUxrvU+yFn6\n\
     }
 
     #[test]
+    #[cfg(not(feature = "rustls-0-24"))]
     fn client_verifier_rejects_expired_cert() {
         let san_cert = native_ossl::x509::X509::from_pem(SAN_CERT_PEM).unwrap();
         let san_der = CertificateDer::from(san_cert.to_der().unwrap());
@@ -1613,9 +1836,7 @@ AytlcANBAPh1nIIBmR3n83vmYuLc5Po8FU/BvyRJU3/JNV7vY3mAFPUxrvU+yFn6\n\
             .unwrap()
             .build();
         let expired_time = UnixTime::since_unix_epoch(Duration::from_secs(SAN_CERT_EXPIRED_TIME));
-        let err = verifier
-            .verify_client_cert(&san_der, &[], expired_time)
-            .unwrap_err();
+        let err = call_verify_client(&verifier, &san_der, &[], expired_time).unwrap_err();
         assert!(
             matches!(err, Error::InvalidCertificate(CertificateError::Expired)),
             "expired client cert must produce Expired through verify_client_cert, got {err:?}",

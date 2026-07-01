@@ -239,7 +239,10 @@ fn tls13_ml_kem_application_layer() {
     let server_handle = std::thread::spawn(move || {
         let (tcp, _) = listener.accept().expect("accept");
         let conn = rustls::ServerConnection::new(server_cfg).expect("ServerConnection");
+        #[cfg(not(feature = "rustls-0-24"))]
         let mut tls = rustls::StreamOwned::new(conn, tcp);
+        #[cfg(feature = "rustls-0-24")]
+        let mut tls = common::TlsStream::new(conn, tcp);
 
         // Receive ML-KEM-768 public key from client
         let spki = recv_frame(&mut tls);
@@ -265,8 +268,11 @@ fn tls13_ml_kem_application_layer() {
     let server_name = rustls::pki_types::ServerName::try_from("localhost")
         .unwrap()
         .to_owned();
-    let conn = rustls::ClientConnection::new(client_cfg, server_name).expect("ClientConnection");
+    let conn = common::new_client_connection(client_cfg, server_name);
+    #[cfg(not(feature = "rustls-0-24"))]
     let mut tls = rustls::StreamOwned::new(conn, tcp);
+    #[cfg(feature = "rustls-0-24")]
+    let mut tls = common::TlsStream::new(conn, tcp);
 
     // Generate ML-KEM-768 keypair and send public key
     let ml_kem_priv = native_ossl::pkey::KeygenCtx::new(c"ML-KEM-768")

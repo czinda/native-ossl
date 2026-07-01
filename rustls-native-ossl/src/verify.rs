@@ -7,47 +7,60 @@
 //! RSA-PKCS1.  RSA public keys smaller than 2048 bits are rejected before any
 //! signature verification is attempted.
 
+use crate::compat::SignatureScheme;
 use native_ossl::digest::DigestAlg;
 use native_ossl::pkey::{Pkey, Public, SignInit, Verifier};
 use rustls::crypto::WebPkiSupportedAlgorithms;
 use rustls::pki_types::{
     alg_id, AlgorithmIdentifier, InvalidSignature, SignatureVerificationAlgorithm,
 };
-use rustls::SignatureScheme;
+
+static SIG_ALGS_ALL: &[&dyn SignatureVerificationAlgorithm] = &[
+    &ECDSA_P256_SHA256,
+    &ECDSA_P256_SHA384,
+    &ECDSA_P384_SHA256,
+    &ECDSA_P384_SHA384,
+    &ED25519,
+    &RSA_PSS_2048_SHA256,
+    &RSA_PSS_2048_SHA384,
+    &RSA_PSS_2048_SHA512,
+    &RSA_PKCS1_SHA256,
+    &RSA_PKCS1_SHA384,
+    &RSA_PKCS1_SHA512,
+];
+
+static SIG_ALGS_MAPPING: &[(SignatureScheme, &[&dyn SignatureVerificationAlgorithm])] = &[
+    (
+        SignatureScheme::ECDSA_NISTP384_SHA384,
+        &[&ECDSA_P384_SHA384, &ECDSA_P256_SHA384],
+    ),
+    (
+        SignatureScheme::ECDSA_NISTP256_SHA256,
+        &[&ECDSA_P256_SHA256, &ECDSA_P384_SHA256],
+    ),
+    (SignatureScheme::ED25519, &[&ED25519]),
+    (SignatureScheme::RSA_PSS_SHA512, &[&RSA_PSS_2048_SHA512]),
+    (SignatureScheme::RSA_PSS_SHA384, &[&RSA_PSS_2048_SHA384]),
+    (SignatureScheme::RSA_PSS_SHA256, &[&RSA_PSS_2048_SHA256]),
+    (SignatureScheme::RSA_PKCS1_SHA512, &[&RSA_PKCS1_SHA512]),
+    (SignatureScheme::RSA_PKCS1_SHA384, &[&RSA_PKCS1_SHA384]),
+    (SignatureScheme::RSA_PKCS1_SHA256, &[&RSA_PKCS1_SHA256]),
+];
 
 /// All signature verification algorithms supported by this provider.
+#[cfg(not(feature = "rustls-0-24"))]
 pub static SUPPORTED_SIG_ALGS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
-    all: &[
-        &ECDSA_P256_SHA256,
-        &ECDSA_P256_SHA384,
-        &ECDSA_P384_SHA256,
-        &ECDSA_P384_SHA384,
-        &ED25519,
-        &RSA_PSS_2048_SHA256,
-        &RSA_PSS_2048_SHA384,
-        &RSA_PSS_2048_SHA512,
-        &RSA_PKCS1_SHA256,
-        &RSA_PKCS1_SHA384,
-        &RSA_PKCS1_SHA512,
-    ],
-    mapping: &[
-        (
-            SignatureScheme::ECDSA_NISTP384_SHA384,
-            &[&ECDSA_P384_SHA384, &ECDSA_P256_SHA384],
-        ),
-        (
-            SignatureScheme::ECDSA_NISTP256_SHA256,
-            &[&ECDSA_P256_SHA256, &ECDSA_P384_SHA256],
-        ),
-        (SignatureScheme::ED25519, &[&ED25519]),
-        (SignatureScheme::RSA_PSS_SHA512, &[&RSA_PSS_2048_SHA512]),
-        (SignatureScheme::RSA_PSS_SHA384, &[&RSA_PSS_2048_SHA384]),
-        (SignatureScheme::RSA_PSS_SHA256, &[&RSA_PSS_2048_SHA256]),
-        (SignatureScheme::RSA_PKCS1_SHA512, &[&RSA_PKCS1_SHA512]),
-        (SignatureScheme::RSA_PKCS1_SHA384, &[&RSA_PKCS1_SHA384]),
-        (SignatureScheme::RSA_PKCS1_SHA256, &[&RSA_PKCS1_SHA256]),
-    ],
+    all: SIG_ALGS_ALL,
+    mapping: SIG_ALGS_MAPPING,
 };
+
+/// All signature verification algorithms supported by this provider.
+#[cfg(feature = "rustls-0-24")]
+pub static SUPPORTED_SIG_ALGS: WebPkiSupportedAlgorithms =
+    match WebPkiSupportedAlgorithms::new(SIG_ALGS_ALL, SIG_ALGS_MAPPING) {
+        Ok(v) => v,
+        Err(_) => panic!("invalid SUPPORTED_SIG_ALGS configuration"),
+    };
 
 // ── Algorithm identifier DER bytes for SPKI reconstruction ───────────────────
 
@@ -229,7 +242,10 @@ impl SignatureVerificationAlgorithm for OsslVerifyAlg {
         // Reconstruct SubjectPublicKeyInfo DER from raw key bytes.
         let spki = build_spki(self.algo_id_der, public_key);
 
-        let pub_key = Pkey::<Public>::from_der(&spki).map_err(|_| InvalidSignature)?;
+        let pub_key = Pkey::<Public>::from_der(&spki).map_err(|e| {
+            log::debug!("verify: pub key parse: {e}");
+            InvalidSignature
+        })?;
 
         if self.min_bits > 0 && pub_key.bits() < self.min_bits {
             return Err(InvalidSignature);
@@ -237,7 +253,12 @@ impl SignatureVerificationAlgorithm for OsslVerifyAlg {
 
         let digest = self
             .digest_name
-            .map(|n| DigestAlg::fetch(n, None).map_err(|_| InvalidSignature))
+            .map(|n| {
+                DigestAlg::fetch(n, None).map_err(|e| {
+                    log::debug!("verify: digest fetch: {e}");
+                    InvalidSignature
+                })
+            })
             .transpose()?;
 
         let padding_params = match self.padding {
@@ -246,13 +267,19 @@ impl SignatureVerificationAlgorithm for OsslVerifyAlg {
                     .and_then(|b| b.push_utf8_string(c"pad-mode", c"pss"))
                     .and_then(|b| b.push_int(c"saltlen", -1))
                     .and_then(native_ossl::params::ParamBuilder::build)
-                    .map_err(|_| InvalidSignature)?,
+                    .map_err(|e| {
+                        log::debug!("verify: PSS params: {e}");
+                        InvalidSignature
+                    })?,
             ),
             OsslPadding::Pkcs1 => Some(
                 native_ossl::params::ParamBuilder::new()
                     .and_then(|b| b.push_utf8_string(c"pad-mode", c"pkcs1"))
                     .and_then(native_ossl::params::ParamBuilder::build)
-                    .map_err(|_| InvalidSignature)?,
+                    .map_err(|e| {
+                        log::debug!("verify: PKCS1 params: {e}");
+                        InvalidSignature
+                    })?,
             ),
             OsslPadding::None => None,
         };
@@ -262,11 +289,15 @@ impl SignatureVerificationAlgorithm for OsslVerifyAlg {
             params: padding_params.as_ref(),
         };
 
-        let mut verifier = Verifier::new(&pub_key, &init).map_err(|_| InvalidSignature)?;
+        let mut verifier = Verifier::new(&pub_key, &init).map_err(|e| {
+            log::debug!("verify: Verifier::new: {e}");
+            InvalidSignature
+        })?;
 
-        let ok = verifier
-            .verify_oneshot(message, signature)
-            .map_err(|_| InvalidSignature)?;
+        let ok = verifier.verify_oneshot(message, signature).map_err(|e| {
+            log::debug!("verify: verify_oneshot: {e}");
+            InvalidSignature
+        })?;
 
         if ok {
             Ok(())
@@ -326,9 +357,9 @@ mod tests {
     /// is added to one but forgotten in the other.
     #[test]
     fn mapping_algorithms_all_present_in_all() {
-        for (_scheme, algs) in SUPPORTED_SIG_ALGS.mapping {
+        for (_scheme, algs) in SIG_ALGS_MAPPING {
             for alg in *algs {
-                let in_all = SUPPORTED_SIG_ALGS.all.iter().any(|candidate| {
+                let in_all = SIG_ALGS_ALL.iter().any(|candidate| {
                     std::ptr::eq(
                         std::ptr::from_ref::<dyn SignatureVerificationAlgorithm>(*candidate),
                         std::ptr::from_ref::<dyn SignatureVerificationAlgorithm>(*alg),

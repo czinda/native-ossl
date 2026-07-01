@@ -9,16 +9,25 @@
 use native_ossl::cipher::{AeadDecryptCtx, AeadEncryptCtx, CipherAlg};
 use native_ossl::util::SecretBuf;
 use rustls::crypto::cipher::{
-    make_tls12_aad, AeadKey, InboundOpaqueMessage, Iv, KeyBlockShape, MessageDecrypter,
-    MessageEncrypter, Nonce, Tls12AeadAlgorithm, UnsupportedOperationError, NONCE_LEN,
-};
-use rustls::crypto::cipher::{
-    InboundPlainMessage, OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload,
+    make_tls12_aad, AeadKey, Iv, KeyBlockShape, MessageDecrypter, MessageEncrypter, Nonce,
+    Tls12AeadAlgorithm, UnsupportedOperationError, NONCE_LEN,
 };
 use rustls::crypto::tls12::PrfUsingHmac;
-use rustls::crypto::KeyExchangeAlgorithm;
-use rustls::{CipherSuite, Error, SignatureScheme};
-use rustls::{CipherSuiteCommon, ConnectionTrafficSecrets, SupportedCipherSuite, Tls12CipherSuite};
+use rustls::{CipherSuiteCommon, ConnectionTrafficSecrets, Error, Tls12CipherSuite};
+
+use crate::compat::{CipherSuite, KeyExchangeAlgorithm, SignatureScheme};
+
+#[cfg(not(feature = "rustls-0-24"))]
+use {
+    rustls::crypto::cipher::{
+        InboundOpaqueMessage, InboundPlainMessage, OutboundOpaqueMessage, OutboundPlainMessage,
+        PrefixedPayload,
+    },
+    rustls::SupportedCipherSuite,
+};
+
+#[cfg(feature = "rustls-0-24")]
+use rustls::crypto::cipher::{EncodedMessage, InboundOpaque, OutboundOpaque, OutboundPlain};
 
 const MAX_FRAGMENT_LEN: usize = 16384;
 use std::ffi::CStr;
@@ -114,7 +123,7 @@ fn gcm_iv(write_iv: &[u8], explicit: &[u8]) -> Iv {
     let mut iv = [0u8; NONCE_LEN];
     iv[..GCM_FIXED_IV_LEN].copy_from_slice(write_iv);
     iv[GCM_FIXED_IV_LEN..].copy_from_slice(explicit);
-    Iv::new(iv)
+    crate::compat::iv_from_slice(&iv)
 }
 
 struct OsslGcmEncrypter {
@@ -123,6 +132,52 @@ struct OsslGcmEncrypter {
     iv: Iv,
 }
 
+impl OsslGcmEncrypter {
+    fn encrypt_inner(
+        &mut self,
+        payload_len: usize,
+        plaintext_fn: impl FnOnce(&mut Vec<u8>),
+        seq: u64,
+        typ: crate::compat::ContentType,
+        version: crate::compat::ProtocolVersion,
+    ) -> Result<(Nonce, Vec<u8>, Vec<u8>), Error> {
+        let nonce = Nonce::new(&self.iv, seq);
+        let aad = make_tls12_aad(seq, typ, version, payload_len);
+
+        let mut plaintext = Vec::with_capacity(payload_len);
+        plaintext_fn(&mut plaintext);
+
+        let mut enc = AeadEncryptCtx::new(
+            &self.cipher_alg,
+            self.key.as_ref(),
+            crate::compat::nonce_bytes(&nonce),
+            None,
+        )
+        .map_err(|e| Error::General(format!("AeadEncryptCtx::new: {e}")))?;
+        enc.set_aad(&aad)
+            .map_err(|e| Error::General(format!("set_aad: {e}")))?;
+
+        let mut ciphertext = vec![0u8; plaintext.len()];
+        enc.update(&plaintext, &mut ciphertext).map_err(|e| {
+            log::debug!("TLS 1.2 encrypt update: {e}");
+            Error::EncryptError
+        })?;
+        let mut fin = [0u8; 0];
+        enc.finalize(&mut fin).map_err(|e| {
+            log::debug!("TLS 1.2 encrypt finalize: {e}");
+            Error::EncryptError
+        })?;
+        let mut tag = vec![0u8; GCM_TAG_LEN];
+        enc.tag(&mut tag).map_err(|e| {
+            log::debug!("TLS 1.2 encrypt tag: {e}");
+            Error::EncryptError
+        })?;
+
+        Ok((nonce, ciphertext, tag))
+    }
+}
+
+#[cfg(not(feature = "rustls-0-24"))]
 impl MessageEncrypter for OsslGcmEncrypter {
     fn encrypt(
         &mut self,
@@ -130,31 +185,49 @@ impl MessageEncrypter for OsslGcmEncrypter {
         seq: u64,
     ) -> Result<OutboundOpaqueMessage, Error> {
         let total_len = self.encrypted_payload_len(msg.payload.len());
-        let nonce = Nonce::new(&self.iv, seq);
-        let aad = make_tls12_aad(seq, msg.typ, msg.version, msg.payload.len());
-
-        let mut plaintext = Vec::with_capacity(msg.payload.len());
-        msg.payload.copy_to_vec(&mut plaintext);
-
-        let mut enc = AeadEncryptCtx::new(&self.cipher_alg, self.key.as_ref(), &nonce.0, None)
-            .map_err(|e| Error::General(format!("AeadEncryptCtx::new: {e}")))?;
-        enc.set_aad(&aad)
-            .map_err(|e| Error::General(format!("set_aad: {e}")))?;
-
-        let mut ciphertext = vec![0u8; plaintext.len()];
-        enc.update(&plaintext, &mut ciphertext)
-            .map_err(|_| Error::EncryptError)?;
-        let mut fin = [0u8; 0];
-        enc.finalize(&mut fin).map_err(|_| Error::EncryptError)?;
-        let mut tag = vec![0u8; GCM_TAG_LEN];
-        enc.tag(&mut tag).map_err(|_| Error::EncryptError)?;
+        let (nonce, ciphertext, tag) = self.encrypt_inner(
+            msg.payload.len(),
+            |buf| msg.payload.copy_to_vec(buf),
+            seq,
+            msg.typ,
+            msg.version,
+        )?;
 
         let mut payload = PrefixedPayload::with_capacity(total_len);
-        payload.extend_from_slice(&nonce.0[GCM_FIXED_IV_LEN..]); // explicit nonce (8 bytes)
+        payload.extend_from_slice(&crate::compat::nonce_bytes(&nonce)[GCM_FIXED_IV_LEN..]);
         payload.extend_from_slice(&ciphertext);
         payload.extend_from_slice(&tag);
 
         Ok(OutboundOpaqueMessage::new(msg.typ, msg.version, payload))
+    }
+
+    fn encrypted_payload_len(&self, payload_len: usize) -> usize {
+        payload_len + GCM_OVERHEAD
+    }
+}
+
+#[cfg(feature = "rustls-0-24")]
+impl MessageEncrypter for OsslGcmEncrypter {
+    fn encrypt(
+        &mut self,
+        msg: EncodedMessage<OutboundPlain<'_>>,
+        seq: u64,
+    ) -> Result<EncodedMessage<OutboundOpaque>, Error> {
+        let total_len = self.encrypted_payload_len(msg.payload.len());
+        let (nonce, ciphertext, tag) = self.encrypt_inner(
+            msg.payload.len(),
+            |buf| msg.payload.copy_to_vec(buf),
+            seq,
+            msg.typ,
+            msg.version,
+        )?;
+
+        let mut payload = OutboundOpaque::with_capacity(total_len);
+        payload.extend_from_slice(&crate::compat::nonce_bytes(&nonce)[GCM_FIXED_IV_LEN..]);
+        payload.extend_from_slice(&ciphertext);
+        payload.extend_from_slice(&tag);
+
+        Ok(EncodedMessage::new(msg.typ, msg.version, payload))
     }
 
     fn encrypted_payload_len(&self, payload_len: usize) -> usize {
@@ -168,42 +241,77 @@ struct OsslGcmDecrypter {
     salt: [u8; GCM_FIXED_IV_LEN],
 }
 
+impl OsslGcmDecrypter {
+    fn decrypt_payload(
+        &mut self,
+        payload: &[u8],
+        seq: u64,
+        typ: crate::compat::ContentType,
+        version: crate::compat::ProtocolVersion,
+    ) -> Result<Vec<u8>, Error> {
+        if payload.len() < GCM_OVERHEAD {
+            return Err(Error::DecryptError);
+        }
+        let mut nonce = [0u8; NONCE_LEN];
+        nonce[..GCM_FIXED_IV_LEN].copy_from_slice(&self.salt);
+        nonce[GCM_FIXED_IV_LEN..].copy_from_slice(&payload[..GCM_EXPLICIT_NONCE_LEN]);
+
+        let plain_len = payload.len() - GCM_OVERHEAD;
+        let aad = make_tls12_aad(seq, typ, version, plain_len);
+        let ciphertext = &payload[GCM_EXPLICIT_NONCE_LEN..payload.len() - GCM_TAG_LEN];
+        let tag = &payload[payload.len() - GCM_TAG_LEN..];
+
+        let mut dec = AeadDecryptCtx::new(&self.cipher_alg, self.key.as_ref(), &nonce, None)
+            .map_err(|e| Error::General(format!("AeadDecryptCtx::new: {e}")))?;
+        dec.set_aad(&aad)
+            .map_err(|e| Error::General(format!("set_aad: {e}")))?;
+        dec.set_tag(tag).map_err(|e| {
+            log::debug!("TLS 1.2 decrypt set_tag: {e}");
+            Error::DecryptError
+        })?;
+
+        let mut plaintext = vec![0u8; ciphertext.len()];
+        dec.update(ciphertext, &mut plaintext).map_err(|e| {
+            log::debug!("TLS 1.2 decrypt update: {e}");
+            Error::DecryptError
+        })?;
+        let mut fin = [0u8; 0];
+        dec.finalize(&mut fin).map_err(|e| {
+            log::debug!("TLS 1.2 decrypt finalize: {e}");
+            Error::DecryptError
+        })?;
+
+        if plaintext.len() > MAX_FRAGMENT_LEN {
+            return Err(Error::PeerSentOversizedRecord);
+        }
+
+        Ok(plaintext)
+    }
+}
+
+#[cfg(not(feature = "rustls-0-24"))]
 impl MessageDecrypter for OsslGcmDecrypter {
     fn decrypt<'a>(
         &mut self,
         mut msg: InboundOpaqueMessage<'a>,
         seq: u64,
     ) -> Result<InboundPlainMessage<'a>, Error> {
-        let payload = &msg.payload;
-        if payload.len() < GCM_OVERHEAD {
-            return Err(Error::DecryptError);
-        }
-        // Reconstruct 12-byte nonce: 4-byte salt + 8-byte explicit nonce from record.
-        let mut nonce = [0u8; NONCE_LEN];
-        nonce[..GCM_FIXED_IV_LEN].copy_from_slice(&self.salt);
-        nonce[GCM_FIXED_IV_LEN..].copy_from_slice(&payload[..GCM_EXPLICIT_NONCE_LEN]);
+        let plaintext = self.decrypt_payload(&msg.payload, seq, msg.typ, msg.version)?;
+        let payload = &mut msg.payload;
+        payload.truncate(plaintext.len());
+        payload.copy_from_slice(&plaintext);
+        Ok(msg.into_plain_message())
+    }
+}
 
-        let plain_len = payload.len() - GCM_OVERHEAD;
-        let aad = make_tls12_aad(seq, msg.typ, msg.version, plain_len);
-        let ciphertext = payload[GCM_EXPLICIT_NONCE_LEN..payload.len() - GCM_TAG_LEN].to_vec();
-        let tag = payload[payload.len() - GCM_TAG_LEN..].to_vec();
-
-        let mut dec = AeadDecryptCtx::new(&self.cipher_alg, self.key.as_ref(), &nonce, None)
-            .map_err(|e| Error::General(format!("AeadDecryptCtx::new: {e}")))?;
-        dec.set_aad(&aad)
-            .map_err(|e| Error::General(format!("set_aad: {e}")))?;
-        dec.set_tag(&tag).map_err(|_| Error::DecryptError)?;
-
-        let mut plaintext = vec![0u8; ciphertext.len()];
-        dec.update(&ciphertext, &mut plaintext)
-            .map_err(|_| Error::DecryptError)?;
-        let mut fin = [0u8; 0];
-        dec.finalize(&mut fin).map_err(|_| Error::DecryptError)?;
-
-        if plaintext.len() > MAX_FRAGMENT_LEN {
-            return Err(Error::PeerSentOversizedRecord);
-        }
-
+#[cfg(feature = "rustls-0-24")]
+impl MessageDecrypter for OsslGcmDecrypter {
+    fn decrypt<'a>(
+        &mut self,
+        mut msg: EncodedMessage<InboundOpaque<'a>>,
+        seq: u64,
+    ) -> Result<EncodedMessage<&'a [u8]>, Error> {
+        let plaintext = self.decrypt_payload(&msg.payload, seq, msg.typ, msg.version)?;
         let payload = &mut msg.payload;
         payload.truncate(plaintext.len());
         payload.copy_from_slice(&plaintext);
@@ -224,7 +332,7 @@ impl Tls12AeadAlgorithm for OsslChaCha20Poly1305 {
         Box::new(OsslChaChaEncrypter {
             cipher_alg,
             key: SecretBuf::from_slice(key.as_ref()),
-            iv: Iv::copy(iv),
+            iv: crate::compat::iv_from_slice(iv),
         })
     }
 
@@ -234,7 +342,7 @@ impl Tls12AeadAlgorithm for OsslChaCha20Poly1305 {
         Box::new(OsslChaChaDecrypter {
             cipher_alg,
             key: SecretBuf::from_slice(key.as_ref()),
-            iv: Iv::copy(iv),
+            iv: crate::compat::iv_from_slice(iv),
         })
     }
 
@@ -254,7 +362,7 @@ impl Tls12AeadAlgorithm for OsslChaCha20Poly1305 {
     ) -> Result<ConnectionTrafficSecrets, UnsupportedOperationError> {
         Ok(ConnectionTrafficSecrets::Chacha20Poly1305 {
             key,
-            iv: Iv::new(iv.try_into().map_err(|_| UnsupportedOperationError)?),
+            iv: crate::compat::iv_from_slice(iv),
         })
     }
 }
@@ -265,6 +373,52 @@ struct OsslChaChaEncrypter {
     iv: Iv,
 }
 
+impl OsslChaChaEncrypter {
+    fn encrypt_inner(
+        &mut self,
+        payload_len: usize,
+        plaintext_fn: impl FnOnce(&mut Vec<u8>),
+        seq: u64,
+        typ: crate::compat::ContentType,
+        version: crate::compat::ProtocolVersion,
+    ) -> Result<(Vec<u8>, Vec<u8>), Error> {
+        let nonce = Nonce::new(&self.iv, seq);
+        let aad = make_tls12_aad(seq, typ, version, payload_len);
+
+        let mut plaintext = Vec::with_capacity(payload_len);
+        plaintext_fn(&mut plaintext);
+
+        let mut enc = AeadEncryptCtx::new(
+            &self.cipher_alg,
+            self.key.as_ref(),
+            crate::compat::nonce_bytes(&nonce),
+            None,
+        )
+        .map_err(|e| Error::General(format!("AeadEncryptCtx::new: {e}")))?;
+        enc.set_aad(&aad)
+            .map_err(|e| Error::General(format!("set_aad: {e}")))?;
+
+        let mut ciphertext = vec![0u8; plaintext.len()];
+        enc.update(&plaintext, &mut ciphertext).map_err(|e| {
+            log::debug!("TLS 1.2 ChaCha encrypt update: {e}");
+            Error::EncryptError
+        })?;
+        let mut fin = [0u8; 0];
+        enc.finalize(&mut fin).map_err(|e| {
+            log::debug!("TLS 1.2 ChaCha encrypt finalize: {e}");
+            Error::EncryptError
+        })?;
+        let mut tag = vec![0u8; CHACHA_TAG_LEN];
+        enc.tag(&mut tag).map_err(|e| {
+            log::debug!("TLS 1.2 ChaCha encrypt tag: {e}");
+            Error::EncryptError
+        })?;
+
+        Ok((ciphertext, tag))
+    }
+}
+
+#[cfg(not(feature = "rustls-0-24"))]
 impl MessageEncrypter for OsslChaChaEncrypter {
     fn encrypt(
         &mut self,
@@ -272,24 +426,13 @@ impl MessageEncrypter for OsslChaChaEncrypter {
         seq: u64,
     ) -> Result<OutboundOpaqueMessage, Error> {
         let total_len = self.encrypted_payload_len(msg.payload.len());
-        let nonce = Nonce::new(&self.iv, seq);
-        let aad = make_tls12_aad(seq, msg.typ, msg.version, msg.payload.len());
-
-        let mut plaintext = Vec::with_capacity(msg.payload.len());
-        msg.payload.copy_to_vec(&mut plaintext);
-
-        let mut enc = AeadEncryptCtx::new(&self.cipher_alg, self.key.as_ref(), &nonce.0, None)
-            .map_err(|e| Error::General(format!("AeadEncryptCtx::new: {e}")))?;
-        enc.set_aad(&aad)
-            .map_err(|e| Error::General(format!("set_aad: {e}")))?;
-
-        let mut ciphertext = vec![0u8; plaintext.len()];
-        enc.update(&plaintext, &mut ciphertext)
-            .map_err(|_| Error::EncryptError)?;
-        let mut fin = [0u8; 0];
-        enc.finalize(&mut fin).map_err(|_| Error::EncryptError)?;
-        let mut tag = vec![0u8; CHACHA_TAG_LEN];
-        enc.tag(&mut tag).map_err(|_| Error::EncryptError)?;
+        let (ciphertext, tag) = self.encrypt_inner(
+            msg.payload.len(),
+            |buf| msg.payload.copy_to_vec(buf),
+            seq,
+            msg.typ,
+            msg.version,
+        )?;
 
         let mut payload = PrefixedPayload::with_capacity(total_len);
         payload.extend_from_slice(&ciphertext);
@@ -303,44 +446,113 @@ impl MessageEncrypter for OsslChaChaEncrypter {
     }
 }
 
+#[cfg(feature = "rustls-0-24")]
+impl MessageEncrypter for OsslChaChaEncrypter {
+    fn encrypt(
+        &mut self,
+        msg: EncodedMessage<OutboundPlain<'_>>,
+        seq: u64,
+    ) -> Result<EncodedMessage<OutboundOpaque>, Error> {
+        let total_len = self.encrypted_payload_len(msg.payload.len());
+        let (ciphertext, tag) = self.encrypt_inner(
+            msg.payload.len(),
+            |buf| msg.payload.copy_to_vec(buf),
+            seq,
+            msg.typ,
+            msg.version,
+        )?;
+
+        let mut payload = OutboundOpaque::with_capacity(total_len);
+        payload.extend_from_slice(&ciphertext);
+        payload.extend_from_slice(&tag);
+
+        Ok(EncodedMessage::new(msg.typ, msg.version, payload))
+    }
+
+    fn encrypted_payload_len(&self, payload_len: usize) -> usize {
+        payload_len + CHACHA_TAG_LEN
+    }
+}
+
 struct OsslChaChaDecrypter {
     cipher_alg: CipherAlg,
     key: SecretBuf,
     iv: Iv,
 }
 
+impl OsslChaChaDecrypter {
+    fn decrypt_payload(
+        &mut self,
+        payload: &[u8],
+        seq: u64,
+        typ: crate::compat::ContentType,
+        version: crate::compat::ProtocolVersion,
+    ) -> Result<Vec<u8>, Error> {
+        if payload.len() < CHACHA_TAG_LEN {
+            return Err(Error::DecryptError);
+        }
+        let plain_len = payload.len() - CHACHA_TAG_LEN;
+        let nonce = Nonce::new(&self.iv, seq);
+        let aad = make_tls12_aad(seq, typ, version, plain_len);
+        let ciphertext = &payload[..plain_len];
+        let tag = &payload[plain_len..];
+
+        let mut dec = AeadDecryptCtx::new(
+            &self.cipher_alg,
+            self.key.as_ref(),
+            crate::compat::nonce_bytes(&nonce),
+            None,
+        )
+        .map_err(|e| Error::General(format!("AeadDecryptCtx::new: {e}")))?;
+        dec.set_aad(&aad)
+            .map_err(|e| Error::General(format!("set_aad: {e}")))?;
+        dec.set_tag(tag).map_err(|e| {
+            log::debug!("TLS 1.2 decrypt set_tag: {e}");
+            Error::DecryptError
+        })?;
+
+        let mut plaintext = vec![0u8; ciphertext.len()];
+        dec.update(ciphertext, &mut plaintext).map_err(|e| {
+            log::debug!("TLS 1.2 decrypt update: {e}");
+            Error::DecryptError
+        })?;
+        let mut fin = [0u8; 0];
+        dec.finalize(&mut fin).map_err(|e| {
+            log::debug!("TLS 1.2 decrypt finalize: {e}");
+            Error::DecryptError
+        })?;
+
+        if plaintext.len() > MAX_FRAGMENT_LEN {
+            return Err(Error::PeerSentOversizedRecord);
+        }
+
+        Ok(plaintext)
+    }
+}
+
+#[cfg(not(feature = "rustls-0-24"))]
 impl MessageDecrypter for OsslChaChaDecrypter {
     fn decrypt<'a>(
         &mut self,
         mut msg: InboundOpaqueMessage<'a>,
         seq: u64,
     ) -> Result<InboundPlainMessage<'a>, Error> {
-        let payload = &msg.payload;
-        if payload.len() < CHACHA_TAG_LEN {
-            return Err(Error::DecryptError);
-        }
-        let plain_len = payload.len() - CHACHA_TAG_LEN;
-        let nonce = Nonce::new(&self.iv, seq);
-        let aad = make_tls12_aad(seq, msg.typ, msg.version, plain_len);
-        let ciphertext = payload[..plain_len].to_vec();
-        let tag = payload[plain_len..].to_vec();
+        let plaintext = self.decrypt_payload(&msg.payload, seq, msg.typ, msg.version)?;
+        let payload = &mut msg.payload;
+        payload.truncate(plaintext.len());
+        payload.copy_from_slice(&plaintext);
+        Ok(msg.into_plain_message())
+    }
+}
 
-        let mut dec = AeadDecryptCtx::new(&self.cipher_alg, self.key.as_ref(), &nonce.0, None)
-            .map_err(|e| Error::General(format!("AeadDecryptCtx::new: {e}")))?;
-        dec.set_aad(&aad)
-            .map_err(|e| Error::General(format!("set_aad: {e}")))?;
-        dec.set_tag(&tag).map_err(|_| Error::DecryptError)?;
-
-        let mut plaintext = vec![0u8; ciphertext.len()];
-        dec.update(&ciphertext, &mut plaintext)
-            .map_err(|_| Error::DecryptError)?;
-        let mut fin = [0u8; 0];
-        dec.finalize(&mut fin).map_err(|_| Error::DecryptError)?;
-
-        if plaintext.len() > MAX_FRAGMENT_LEN {
-            return Err(Error::PeerSentOversizedRecord);
-        }
-
+#[cfg(feature = "rustls-0-24")]
+impl MessageDecrypter for OsslChaChaDecrypter {
+    fn decrypt<'a>(
+        &mut self,
+        mut msg: EncodedMessage<InboundOpaque<'a>>,
+        seq: u64,
+    ) -> Result<EncodedMessage<&'a [u8]>, Error> {
+        let plaintext = self.decrypt_payload(&msg.payload, seq, msg.typ, msg.version)?;
         let payload = &mut msg.payload;
         payload.truncate(plaintext.len());
         payload.copy_from_slice(&plaintext);
@@ -359,80 +571,115 @@ static AES256_GCM: OsslGcm = OsslGcm {
     key_len: 32,
 };
 
+// ── 0.23: SupportedCipherSuite wrappers ─────────────────────────────────────
+
+#[cfg(not(feature = "rustls-0-24"))]
 pub static TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256: SupportedCipherSuite =
-    SupportedCipherSuite::Tls12(&Tls12CipherSuite {
-        common: CipherSuiteCommon {
-            suite: CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-            hash_provider: &SHA256,
-            confidentiality_limit: 1 << 24,
-        },
-        kx: KeyExchangeAlgorithm::ECDHE,
-        sign: TLS12_ECDSA_SCHEMES,
-        aead_alg: &AES128_GCM,
-        prf_provider: &PrfUsingHmac(&HMAC_SHA256),
-    });
+    SupportedCipherSuite::Tls12(&TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256_SUITE);
 
+#[cfg(not(feature = "rustls-0-24"))]
 pub static TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384: SupportedCipherSuite =
-    SupportedCipherSuite::Tls12(&Tls12CipherSuite {
-        common: CipherSuiteCommon {
-            suite: CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-            hash_provider: &SHA384,
-            confidentiality_limit: 1 << 24,
-        },
-        kx: KeyExchangeAlgorithm::ECDHE,
-        sign: TLS12_ECDSA_SCHEMES,
-        aead_alg: &AES256_GCM,
-        prf_provider: &PrfUsingHmac(&HMAC_SHA384),
-    });
+    SupportedCipherSuite::Tls12(&TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384_SUITE);
 
+#[cfg(not(feature = "rustls-0-24"))]
 pub static TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256: SupportedCipherSuite =
-    SupportedCipherSuite::Tls12(&Tls12CipherSuite {
+    SupportedCipherSuite::Tls12(&TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256_SUITE);
+
+#[cfg(not(feature = "rustls-0-24"))]
+pub static TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256: SupportedCipherSuite =
+    SupportedCipherSuite::Tls12(&TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256_SUITE);
+
+#[cfg(not(feature = "rustls-0-24"))]
+pub static TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384: SupportedCipherSuite =
+    SupportedCipherSuite::Tls12(&TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384_SUITE);
+
+#[cfg(not(feature = "rustls-0-24"))]
+pub static TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256: SupportedCipherSuite =
+    SupportedCipherSuite::Tls12(&TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256_SUITE);
+
+// ── Cipher suite struct instances ───────────────────────────────────────────
+
+pub static TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256_SUITE: Tls12CipherSuite = Tls12CipherSuite {
+    common: CipherSuiteCommon {
+        suite: CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+        hash_provider: &SHA256,
+        confidentiality_limit: 1 << 24,
+    },
+    #[cfg(feature = "rustls-0-24")]
+    protocol_version: rustls::version::TLS12_VERSION,
+    kx: KeyExchangeAlgorithm::ECDHE,
+    sign: TLS12_ECDSA_SCHEMES,
+    aead_alg: &AES128_GCM,
+    prf_provider: &PrfUsingHmac(&HMAC_SHA256),
+};
+
+pub static TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384_SUITE: Tls12CipherSuite = Tls12CipherSuite {
+    common: CipherSuiteCommon {
+        suite: CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+        hash_provider: &SHA384,
+        confidentiality_limit: 1 << 24,
+    },
+    #[cfg(feature = "rustls-0-24")]
+    protocol_version: rustls::version::TLS12_VERSION,
+    kx: KeyExchangeAlgorithm::ECDHE,
+    sign: TLS12_ECDSA_SCHEMES,
+    aead_alg: &AES256_GCM,
+    prf_provider: &PrfUsingHmac(&HMAC_SHA384),
+};
+
+pub static TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256_SUITE: Tls12CipherSuite =
+    Tls12CipherSuite {
         common: CipherSuiteCommon {
             suite: CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
             hash_provider: &SHA256,
             confidentiality_limit: u64::MAX,
         },
+        #[cfg(feature = "rustls-0-24")]
+        protocol_version: rustls::version::TLS12_VERSION,
         kx: KeyExchangeAlgorithm::ECDHE,
         sign: TLS12_ECDSA_SCHEMES,
         aead_alg: &OsslChaCha20Poly1305,
         prf_provider: &PrfUsingHmac(&HMAC_SHA256),
-    });
+    };
 
-pub static TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256: SupportedCipherSuite =
-    SupportedCipherSuite::Tls12(&Tls12CipherSuite {
-        common: CipherSuiteCommon {
-            suite: CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-            hash_provider: &SHA256,
-            confidentiality_limit: 1 << 24,
-        },
-        kx: KeyExchangeAlgorithm::ECDHE,
-        sign: TLS12_RSA_SCHEMES,
-        aead_alg: &AES128_GCM,
-        prf_provider: &PrfUsingHmac(&HMAC_SHA256),
-    });
+pub static TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256_SUITE: Tls12CipherSuite = Tls12CipherSuite {
+    common: CipherSuiteCommon {
+        suite: CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+        hash_provider: &SHA256,
+        confidentiality_limit: 1 << 24,
+    },
+    #[cfg(feature = "rustls-0-24")]
+    protocol_version: rustls::version::TLS12_VERSION,
+    kx: KeyExchangeAlgorithm::ECDHE,
+    sign: TLS12_RSA_SCHEMES,
+    aead_alg: &AES128_GCM,
+    prf_provider: &PrfUsingHmac(&HMAC_SHA256),
+};
 
-pub static TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384: SupportedCipherSuite =
-    SupportedCipherSuite::Tls12(&Tls12CipherSuite {
-        common: CipherSuiteCommon {
-            suite: CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-            hash_provider: &SHA384,
-            confidentiality_limit: 1 << 24,
-        },
-        kx: KeyExchangeAlgorithm::ECDHE,
-        sign: TLS12_RSA_SCHEMES,
-        aead_alg: &AES256_GCM,
-        prf_provider: &PrfUsingHmac(&HMAC_SHA384),
-    });
+pub static TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384_SUITE: Tls12CipherSuite = Tls12CipherSuite {
+    common: CipherSuiteCommon {
+        suite: CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+        hash_provider: &SHA384,
+        confidentiality_limit: 1 << 24,
+    },
+    #[cfg(feature = "rustls-0-24")]
+    protocol_version: rustls::version::TLS12_VERSION,
+    kx: KeyExchangeAlgorithm::ECDHE,
+    sign: TLS12_RSA_SCHEMES,
+    aead_alg: &AES256_GCM,
+    prf_provider: &PrfUsingHmac(&HMAC_SHA384),
+};
 
-pub static TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256: SupportedCipherSuite =
-    SupportedCipherSuite::Tls12(&Tls12CipherSuite {
-        common: CipherSuiteCommon {
-            suite: CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
-            hash_provider: &SHA256,
-            confidentiality_limit: u64::MAX,
-        },
-        kx: KeyExchangeAlgorithm::ECDHE,
-        sign: TLS12_RSA_SCHEMES,
-        aead_alg: &OsslChaCha20Poly1305,
-        prf_provider: &PrfUsingHmac(&HMAC_SHA256),
-    });
+pub static TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256_SUITE: Tls12CipherSuite = Tls12CipherSuite {
+    common: CipherSuiteCommon {
+        suite: CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+        hash_provider: &SHA256,
+        confidentiality_limit: u64::MAX,
+    },
+    #[cfg(feature = "rustls-0-24")]
+    protocol_version: rustls::version::TLS12_VERSION,
+    kx: KeyExchangeAlgorithm::ECDHE,
+    sign: TLS12_RSA_SCHEMES,
+    aead_alg: &OsslChaCha20Poly1305,
+    prf_provider: &PrfUsingHmac(&HMAC_SHA256),
+};

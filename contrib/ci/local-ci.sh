@@ -7,6 +7,7 @@
 #   ./local-ci.sh --list                 # print available job names
 #   ./local-ci.sh --no-color all         # disable ANSI colours
 #   ./local-ci.sh --valgrind test        # run tests under Valgrind
+#   ./local-ci.sh canary                 # test against upstream rustls main
 #   CARGO_TARGET_DIR=/tmp/native-ossl-target ./local-ci.sh all   # isolated build dir
 
 # Require bash 4+
@@ -165,6 +166,7 @@ declare -A JOB_DEPS=(
     [clippy]="build"
     [doc]="build"
     [test]="build"
+    # canary: no deps — it patches Cargo.toml and does its own full build cycle
 )
 
 # ── Utilities ───────────────────────────────────────────────────────────────
@@ -320,6 +322,44 @@ job_test() {
     done
 }
 
+# ── Canary — test against upstream rustls main ──────────────────────────────
+# Not included in ALL_JOBS; must be requested explicitly.
+# Requires network access and temporarily patches Cargo.toml.
+job_canary() {
+    if [[ "$has_cargo" -eq 0 ]]; then
+        fail "cargo is required but not found"
+        return 1
+    fi
+
+    if [[ -f Cargo.toml.canary-backup ]]; then
+        echo -e "${YELLOW}WARNING: stale Cargo.toml.canary-backup found — a previous canary run may have been interrupted${NC}"
+        echo "Restoring original and continuing…"
+        mv Cargo.toml.canary-backup Cargo.toml
+    fi
+
+    echo "Patching Cargo.toml to use rustls/rustls-pki-types from git main…"
+    cp Cargo.toml Cargo.toml.canary-backup
+    trap 'if [[ -f Cargo.toml.canary-backup ]]; then mv Cargo.toml.canary-backup Cargo.toml && echo "Restored original Cargo.toml" || echo "WARNING: failed to restore Cargo.toml" >&2; fi' RETURN
+
+    cat >> Cargo.toml <<'PATCH'
+
+[patch.crates-io]
+rustls = { git = "https://github.com/rustls/rustls", branch = "main" }
+rustls-pki-types = { git = "https://github.com/rustls/pki-types", branch = "main" }
+PATCH
+
+    echo "Updating lockfile…"
+    cargo update -p rustls -p rustls-pki-types || return 1
+    echo "Building workspace against upstream main…"
+    cargo build --workspace --all-targets || return 1
+    echo "Running clippy against upstream main…"
+    if ! cargo clippy --all-targets -- -D warnings; then
+        echo -e "${YELLOW}WARNING: clippy reported issues against upstream main (non-fatal for canary)${NC}"
+    fi
+    echo "Running tests against upstream main…"
+    cargo test --workspace --all-targets || return 1
+}
+
 # ── Dispatch table ───────────────────────────────────────────────────────────
 dispatch_job() {
     case "$1" in
@@ -329,6 +369,7 @@ dispatch_job() {
         clippy)         run_job clippy         job_clippy ;;
         doc)            run_job doc            job_doc ;;
         test)           run_job test           job_test ;;
+        canary)         run_job canary         job_canary ;;
         *)
             echo "Unknown job: $1" >&2
             echo "Run '$0 --list' for available jobs." >&2
@@ -392,6 +433,9 @@ Special targets:
 Available jobs:
 $(printf '  %s\n' "${ALL_JOBS[@]}")
 
+Extra jobs (not included in 'all'):
+  canary       Build and test against upstream rustls main (requires network)
+
 Options:
   --list         Print available job names and exit
   --no-color     Disable ANSI colour output (also: NO_COLOR=1)
@@ -420,7 +464,7 @@ if [[ $# -eq 0 ]]; then
 fi
 
 if [[ "${1:-}" == "--list" ]]; then
-    printf '%s\n' all "${ALL_JOBS[@]}"
+    printf '%s\n' all "${ALL_JOBS[@]}" canary
     exit 0
 fi
 

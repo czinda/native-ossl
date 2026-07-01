@@ -1,0 +1,77 @@
+---
+name: Rustls Upstream Canary
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'  # Every Monday at 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  DNF_PACKAGES_DEV: >-
+    tar gzip gcc gcc-c++ make openssl-devel llvm
+    pkgconf-pkg-config clang nodejs
+
+jobs:
+  canary:
+    name: Build & test against rustls main
+    runs-on: vdali
+    container: quay.io/hummingbird/rust:latest-builder
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - name: Install native compilation support
+        run: |
+          PKGS="$DNF_PACKAGES_DEV"
+          if rpm -q $PKGS >/dev/null 2>&1; then
+            echo "All required packages already installed"
+          else
+            dnf install -y $PKGS
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Restore cargo registry cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cargo/registry
+          key: cargo-registry-canary-v1-${{ github.run_id }}
+          restore-keys: cargo-registry-canary-v1-
+
+      - name: Restore cargo git cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cargo/git
+          key: cargo-git-canary-v1-${{ github.run_id }}
+          restore-keys: cargo-git-canary-v1-
+
+      - name: Override rustls to upstream main
+        run: |
+          cat >> Cargo.toml <<'PATCH'
+
+          [patch.crates-io]
+          rustls = { git = "https://github.com/rustls/rustls", branch = "main" }
+          rustls-pki-types = { git = "https://github.com/rustls/pki-types", branch = "main" }
+          PATCH
+
+      - name: Update lockfile
+        run: cargo update -p rustls -p rustls-pki-types
+
+      - name: Show resolved versions
+        run: |
+          echo "=== rustls ==="
+          cargo tree -i rustls --depth 0 2>/dev/null || true
+          echo "=== rustls-pki-types ==="
+          cargo tree -i rustls-pki-types --depth 0 2>/dev/null || true
+
+      - name: Build workspace
+        run: cargo build --workspace --all-targets
+
+      - name: Run clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test --workspace --all-targets

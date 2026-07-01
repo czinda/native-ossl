@@ -23,6 +23,10 @@ use std::sync::Arc;
 const ML_DSA_SIG_ALG: SignatureAlgorithm = SignatureAlgorithm::Unknown(0x09);
 
 /// Parse `der` as any supported key type, returning the first that succeeds.
+///
+/// # Errors
+///
+/// Returns [`rustls::Error`] if the key format is unsupported or parsing fails.
 pub fn any_supported_type(der: &PrivateKeyDer<'_>) -> Result<Arc<dyn SigningKey>, Error> {
     let key_bytes = match der {
         PrivateKeyDer::Pkcs8(d) => d.secret_pkcs8_der(),

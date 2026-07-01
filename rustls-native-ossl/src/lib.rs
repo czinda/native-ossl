@@ -56,14 +56,14 @@
 //! ML-DSA-44/65/87 TLS 1.3 verification is handled by
 //! [`verify_ml_dsa_tls13_signature`] (requires OpenSSL 3.3+).
 //!
-//! **Signing** — `sign::any_supported_type` loads ECDSA, Ed25519, RSA, and
+//! **Signing** — [`sign::any_supported_type`] loads ECDSA, Ed25519, RSA, and
 //! ML-DSA-44/65/87 private keys.  ML-DSA signing requires OpenSSL 3.3+.
 
 pub mod cert_verifier;
 mod hash;
 mod hmac;
 mod kx;
-mod sign;
+pub mod sign;
 #[cfg(feature = "tls12")]
 mod tls12;
 mod tls13;

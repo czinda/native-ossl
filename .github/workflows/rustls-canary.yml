@@ -38,24 +38,39 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.cargo/registry
-          key: cargo-registry-canary-v1-${{ github.run_id }}
+          key: cargo-registry-canary-v1-weekly
           restore-keys: cargo-registry-canary-v1-
 
       - name: Restore cargo git cache
         uses: actions/cache@v5
         with:
           path: ~/.cargo/git
-          key: cargo-git-canary-v1-${{ github.run_id }}
+          key: cargo-git-canary-v1-weekly
           restore-keys: cargo-git-canary-v1-
 
       - name: Override rustls to upstream main
         run: |
-          cat >> Cargo.toml <<'PATCH'
+          # Replace workspace dependencies with git sources so any upstream
+          # version (including 0.24.0-dev) is accepted without [patch] compat issues
+          sed -i 's|^rustls[[:space:]]*=.*|rustls = { git = "https://github.com/rustls/rustls", branch = "main", default-features = false }|' Cargo.toml
+          sed -i 's|^rustls-pki-types[[:space:]]*=.*|rustls-pki-types = { git = "https://github.com/rustls/pki-types", branch = "main" }|' Cargo.toml
 
-          [patch.crates-io]
-          rustls = { git = "https://github.com/rustls/rustls", branch = "main" }
-          rustls-pki-types = { git = "https://github.com/rustls/pki-types", branch = "main" }
-          PATCH
+          # Verify root Cargo.toml substitutions succeeded
+          grep -q 'git = "https://github.com/rustls/rustls"' Cargo.toml \
+            || { echo "FATAL: sed substitution failed for rustls in Cargo.toml"; exit 1; }
+          grep -q 'git = "https://github.com/rustls/pki-types"' Cargo.toml \
+            || { echo "FATAL: sed substitution failed for rustls-pki-types in Cargo.toml"; exit 1; }
+
+          # 0.24 removed the "std" and "tls12" features (always enabled);
+          # "webpki" must be explicitly enabled (was default in 0.23)
+          sed -i 's|rustls = { workspace = true, features = \["std"\] }|rustls = { workspace = true, features = ["webpki"] }|' rustls-native-ossl/Cargo.toml
+          sed -i 's|tls12[[:space:]]*=.*\["rustls/tls12"\]|tls12 = []|' rustls-native-ossl/Cargo.toml
+
+          # Verify subcrate Cargo.toml substitutions succeeded
+          grep -q 'features = \["webpki"\]' rustls-native-ossl/Cargo.toml \
+            || { echo "FATAL: sed substitution failed for webpki in rustls-native-ossl/Cargo.toml"; exit 1; }
+          grep -q '^tls12 = \[\]' rustls-native-ossl/Cargo.toml \
+            || { echo "FATAL: sed substitution failed for tls12 in rustls-native-ossl/Cargo.toml"; exit 1; }
 
       - name: Update lockfile
         run: cargo update -p rustls -p rustls-pki-types
@@ -68,10 +83,10 @@ jobs:
           cargo tree -i rustls-pki-types --depth 0 2>/dev/null || true
 
       - name: Build workspace
-        run: cargo build --workspace --all-targets
+        run: cargo build --workspace --all-targets --features rustls-native-ossl/rustls-0-24
 
       - name: Run clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --all-targets --features rustls-native-ossl/rustls-0-24 -- -D warnings
 
       - name: Run tests
-        run: cargo test --workspace --all-targets
+        run: cargo test --workspace --all-targets --features rustls-native-ossl/rustls-0-24

@@ -314,12 +314,14 @@ job_test() {
     # statement (which suppresses set -e for the entire function body).
     cargo test --workspace --all-targets || return 1
     cargo build -p native-ossl --examples || return 1
-    for atest in $(cargo run -p native-ossl --color never --example 2>&1 | grep -E '^   ') ; do
+    while IFS= read -r atest; do
+        atest="${atest#"${atest%%[![:space:]]*}"}"
+        [[ -z "$atest" ]] && continue
         echo
         echo "Running example '$atest':"
         echo "------------------------"
         cargo run -p native-ossl --example "$atest" -- --no-capture || return 1
-    done
+    done < <(cargo run -p native-ossl --color never --example 2>&1 | grep -E '^   ')
 }
 
 # ── Canary — test against upstream rustls main ──────────────────────────────
@@ -331,33 +333,63 @@ job_canary() {
         return 1
     fi
 
-    if [[ -f Cargo.toml.canary-backup ]]; then
-        echo -e "${YELLOW}WARNING: stale Cargo.toml.canary-backup found — a previous canary run may have been interrupted${NC}"
-        echo "Restoring original and continuing…"
-        mv Cargo.toml.canary-backup Cargo.toml
-    fi
+    local root_backup="Cargo.toml.canary-backup"
+    local sub_backup="rustls-native-ossl/Cargo.toml.canary-backup"
 
-    echo "Patching Cargo.toml to use rustls/rustls-pki-types from git main…"
-    cp Cargo.toml Cargo.toml.canary-backup
-    trap 'if [[ -f Cargo.toml.canary-backup ]]; then mv Cargo.toml.canary-backup Cargo.toml && echo "Restored original Cargo.toml" || echo "WARNING: failed to restore Cargo.toml" >&2; fi' RETURN
+    for bak in "$root_backup" "$sub_backup"; do
+        if [[ -f "$bak" ]]; then
+            local orig="${bak%.canary-backup}"
+            echo -e "${YELLOW}WARNING: stale $bak found — a previous canary run may have been interrupted${NC}"
+            echo "Restoring $orig and continuing…"
+            mv "$bak" "$orig"
+        fi
+    done
 
-    cat >> Cargo.toml <<'PATCH'
+    echo "Patching Cargo.toml files to use rustls/rustls-pki-types from git main…"
+    cp Cargo.toml "$root_backup"
+    cp rustls-native-ossl/Cargo.toml "$sub_backup"
+    # shellcheck disable=SC2064
+    trap "
+        for bak in '$root_backup' '$sub_backup'; do
+            orig=\"\${bak%.canary-backup}\"
+            if [[ -f \"\$bak\" ]]; then
+                mv \"\$bak\" \"\$orig\" && echo \"Restored \$orig\" || echo \"WARNING: failed to restore \$orig\" >&2
+            fi
+        done
+    " RETURN
 
-[patch.crates-io]
-rustls = { git = "https://github.com/rustls/rustls", branch = "main" }
-rustls-pki-types = { git = "https://github.com/rustls/pki-types", branch = "main" }
-PATCH
+    # Replace workspace dependencies with git sources so any upstream
+    # version (including 0.24.0-dev) is accepted without [patch] compat issues
+    sed -i 's|^rustls[[:space:]]*=.*|rustls = { git = "https://github.com/rustls/rustls", branch = "main", default-features = false }|' Cargo.toml
+    sed -i 's|^rustls-pki-types[[:space:]]*=.*|rustls-pki-types = { git = "https://github.com/rustls/pki-types", branch = "main" }|' Cargo.toml
+
+    # Verify root Cargo.toml substitutions succeeded
+    grep -q 'git = "https://github.com/rustls/rustls"' Cargo.toml \
+        || { fail "sed substitution failed: rustls git source not found in Cargo.toml"; return 1; }
+    grep -q 'git = "https://github.com/rustls/pki-types"' Cargo.toml \
+        || { fail "sed substitution failed: rustls-pki-types git source not found in Cargo.toml"; return 1; }
+
+    # 0.24 removed the "std" and "tls12" features (always enabled);
+    # "webpki" must be explicitly enabled (was default in 0.23)
+    sed -i 's|rustls = { workspace = true, features = \["std"\] }|rustls = { workspace = true, features = ["webpki"] }|' rustls-native-ossl/Cargo.toml
+    sed -i 's|tls12[[:space:]]*=.*\["rustls/tls12"\]|tls12 = []|' rustls-native-ossl/Cargo.toml
+
+    # Verify subcrate Cargo.toml substitutions succeeded
+    grep -q 'features = \["webpki"\]' rustls-native-ossl/Cargo.toml \
+        || { fail "sed substitution failed: webpki feature not found in rustls-native-ossl/Cargo.toml"; return 1; }
+    grep -q '^tls12 = \[\]' rustls-native-ossl/Cargo.toml \
+        || { fail "sed substitution failed: tls12 override not found in rustls-native-ossl/Cargo.toml"; return 1; }
 
     echo "Updating lockfile…"
-    cargo update -p rustls -p rustls-pki-types || return 1
+    cargo update || return 1
     echo "Building workspace against upstream main…"
-    cargo build --workspace --all-targets || return 1
+    cargo build --workspace --all-targets --features rustls-native-ossl/rustls-0-24 || return 1
     echo "Running clippy against upstream main…"
-    if ! cargo clippy --all-targets -- -D warnings; then
+    if ! cargo clippy --all-targets --features rustls-native-ossl/rustls-0-24 -- -D warnings; then
         echo -e "${YELLOW}WARNING: clippy reported issues against upstream main (non-fatal for canary)${NC}"
     fi
     echo "Running tests against upstream main…"
-    cargo test --workspace --all-targets || return 1
+    cargo test --workspace --all-targets --features rustls-native-ossl/rustls-0-24 || return 1
 }
 
 # ── Dispatch table ───────────────────────────────────────────────────────────

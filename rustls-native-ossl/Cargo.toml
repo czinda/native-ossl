@@ -16,5 +16,11 @@ native-ossl.workspace = true
 rustls = { workspace = true, features = ["std"] }
 rustls-pki-types.workspace = true
 
+[dev-dependencies]
+# Integration tests use native-ossl directly for key generation, cert
+# building, and PQC primitives (KeygenCtx, X509Builder, EncapCtx, etc.)
+# that are not re-exported through rustls-native-ossl.
+native-ossl = { path = "../native-ossl", version = "0.1.12" }
+
 [lints]
 workspace = true

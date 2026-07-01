@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- ML-DSA-44/65/87 server-side signing in `rustls-native-ossl`: private key
+  loading and TLS 1.3 signing for post-quantum ML-DSA keys (OpenSSL 3.3+)
+- `verify_ml_dsa_tls13_signature()` made public and re-exported from
+  `rustls-native-ossl` crate root for use in custom certificate verifiers
+- 26 TLS handshake integration tests in `rustls-native-ossl` covering all
+  key types, cipher suites, key exchange groups, client auth, and negative cases
+- Upstream rustls compatibility canary (`.github/workflows/rustls-canary.yml`
+  and `canary` job in `contrib/ci/local-ci.sh`)
+
+### Fixed
+
+- `rustls-native-ossl`: `log::error!` replaces `eprintln!` in signing key
+  error path
+
 ## [0.1.10] — 2026-06-12
 
 ### Added

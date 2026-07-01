@@ -83,5 +83,7 @@ code written against ring's API can transparently switch to OpenSSL. See
 [ring API Compatibility](integrations/ring.md).
 
 `rustls-native-ossl` is a complete rustls `CryptoProvider` that routes all TLS
-cryptography through OpenSSL, replacing the default ring backend. See
+cryptography through OpenSSL, replacing the default ring backend.  It supports
+classical algorithms (ECDSA, Ed25519, RSA) and post-quantum ML-DSA-44/65/87
+signing and verification (OpenSSL 3.3+).  See
 [rustls CryptoProvider](integrations/rustls.md).

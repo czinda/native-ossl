@@ -168,10 +168,10 @@ automatically skipped when the flag is not set.
 
 ## Integration Tests
 
-Integration tests live in `native-ossl/tests/`:
+Integration tests live in `native-ossl/tests/` and `rustls-native-ossl/tests/`:
 
 ```
-tests/
+native-ossl/tests/
 ├── test_digest.rs      — SHA-2, SHA-3 NIST test vectors
 ├── test_cipher.rs      — AES-GCM, ChaCha20-Poly1305 NIST vectors
 ├── test_mac.rs         — HMAC, CMAC NIST vectors
@@ -179,6 +179,14 @@ tests/
 ├── test_kdf.rs         — HKDF, PBKDF2, scrypt test vectors
 ├── test_x509.rs        — parse real certificates, verify self-signed
 └── test_ssl.rs         — in-process TLS with paired memory BIOs
+
+rustls-native-ossl/tests/
+├── common/mod.rs       — shared helpers (key generation, cert building, handshake driver)
+└── tls_handshake.rs    — 26 TLS handshake tests: Ed25519, ECDSA P-256/P-384,
+                          RSA-2048, ML-DSA-44/65/87, ML-KEM-768 app-layer KEM,
+                          all TLS 1.3 cipher suites, all KX groups, six TLS 1.2
+                          suites, client auth (Ed25519/ECDSA/RSA/ML-DSA), and
+                          negative (wrong CA / untrusted client cert) tests
 ```
 
 Run them separately to reduce noise:
@@ -186,6 +194,7 @@ Run them separately to reduce noise:
 ```bash
 cargo test -p native-ossl --test test_digest
 cargo test -p native-ossl --test test_ssl
+cargo test -p rustls-native-ossl --test tls_handshake
 ```
 
 ## The `encrypt-demo` Example

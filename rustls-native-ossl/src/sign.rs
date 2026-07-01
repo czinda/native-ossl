@@ -3,7 +3,8 @@
 //! [`any_supported_type`] parses a DER-encoded private key (PKCS#8, SEC1, or
 //! PKCS#1) and returns a `SigningKey` that selects an appropriate signature
 //! scheme from those offered by the peer.  Supported key types are EC P-256,
-//! EC P-384, Ed25519, and RSA (PSS and PKCS#1, SHA-256/384/512).
+//! EC P-384, Ed25519, ML-DSA-44/65/87 (requires OpenSSL 3.3+), and RSA
+//! (PSS and PKCS#1, SHA-256/384/512).
 
 use native_ossl::digest::DigestAlg;
 use native_ossl::pkey::{Pkey, Private, SignInit, Signer};

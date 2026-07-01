@@ -11,8 +11,8 @@ no ring dependency anywhere in the TLS stack.
 - **System OpenSSL** — reuses the library already present on the host, including
   FIPS-validated builds.
 - **No ring** — eliminates the ring dependency and its assembly code entirely.
-- **Full algorithm coverage** — TLS 1.3 and TLS 1.2, ECDSA, Ed25519, RSA-PSS,
-  RSA-PKCS1, X25519, P-256, P-384.
+- **Full algorithm coverage** — TLS 1.3 and TLS 1.2, ECDSA, Ed25519,
+  ML-DSA-44/65/87, RSA-PSS, RSA-PKCS1, X25519, P-256, P-384.
 - **Key material zeroization** — all secret keys and AEAD keys are stored in
   `SecretBuf`, which calls `OPENSSL_cleanse` on drop.
 - **Post-quantum certificate chains** — `OsslServerCertVerifier` / `OsslClientCertVerifier`
@@ -142,21 +142,32 @@ format (`0x04` prefix) before ECDH is attempted.
 | ECDSA | P-384 | SHA-256 |
 | ECDSA | P-384 | SHA-384 |
 | Ed25519 | — | internal |
+| ML-DSA-44 | — | self-hashing (FIPS 204) |
+| ML-DSA-65 | — | self-hashing (FIPS 204) |
+| ML-DSA-87 | — | self-hashing (FIPS 204) |
 | RSA-PSS | ≥ 2048-bit | SHA-256 / 384 / 512 |
 | RSA-PKCS1 | ≥ 2048-bit | SHA-256 / 384 / 512 |
 
 RSA public keys smaller than 2048 bits are rejected before verification.
 
+ML-DSA verification is handled by `verify_ml_dsa_tls13_signature()` rather
+than `SUPPORTED_SIG_ALGS`, because ML-DSA requires OpenSSL's native verifier
+(webpki has no ML-DSA support).  Requires OpenSSL 3.3+.
+
 ### Signing (server / mTLS client keys)
 
 `KeyProvider::load_private_key` (wired into `default_provider()`) accepts:
 
-- `PrivateKeyDer::Pkcs8` — RSA, ECDSA (P-256, P-384), Ed25519 in PKCS#8 DER
+- `PrivateKeyDer::Pkcs8` — RSA, ECDSA (P-256, P-384), Ed25519, ML-DSA-44/65/87 in PKCS#8 DER
 - `PrivateKeyDer::Sec1` — EC private keys in SEC 1 DER
 - `PrivateKeyDer::Rsa` — RSA private keys in PKCS#1 DER
 
 Supported signature schemes: `ECDSA_NISTP256_SHA256`, `ECDSA_NISTP384_SHA384`,
-`ED25519`, `RSA_PSS_SHA256/384/512`, `RSA_PKCS1_SHA256/384/512`.
+`ED25519`, `ML_DSA_44`, `ML_DSA_65`, `ML_DSA_87`, `RSA_PSS_SHA256/384/512`,
+`RSA_PKCS1_SHA256/384/512`.
+
+ML-DSA signing requires OpenSSL 3.3+ with ML-DSA / FIPS 204 support.  ML-DSA
+is self-hashing (like Ed25519) -- no pre-hash digest is applied.
 
 ---
 
@@ -306,6 +317,38 @@ let verifier = OsslServerCertVerifier::builder_with_verifier(Arc::new(MyVerifier
     .build();
 ```
 
+### `verify_ml_dsa_tls13_signature`
+
+A public helper that verifies TLS 1.3 `CertificateVerify` signatures for
+ML-DSA-44, ML-DSA-65, and ML-DSA-87 using OpenSSL.  Re-exported from the
+crate root (`rustls_native_ossl::verify_ml_dsa_tls13_signature`).
+
+Both `OsslServerCertVerifier` and `OsslClientCertVerifier` call this
+automatically for ML-DSA schemes.  It is also available for use in custom
+`ServerCertVerifier` / `ClientCertVerifier` implementations that need
+ML-DSA support without using the full `OsslServerCertVerifier`.
+
+```rust,no_run
+use rustls::client::danger::{ServerCertVerifier, HandshakeSignatureValid};
+use rustls::pki_types::CertificateDer;
+use rustls::{DigitallySignedStruct, Error, SignatureScheme};
+
+fn verify_tls13(
+    message: &[u8],
+    cert: &CertificateDer<'_>,
+    dss: &DigitallySignedStruct,
+) -> Result<HandshakeSignatureValid, Error> {
+    match dss.scheme {
+        SignatureScheme::ML_DSA_44
+        | SignatureScheme::ML_DSA_65
+        | SignatureScheme::ML_DSA_87 => {
+            rustls_native_ossl::verify_ml_dsa_tls13_signature(message, cert, dss)
+        }
+        _ => { /* delegate to SUPPORTED_SIG_ALGS for classical schemes */ todo!() }
+    }
+}
+```
+
 > **Note on OCSP stapling:** The verifiers accept but do not verify OCSP
 > stapled responses (`_ocsp_response`).  Revocation checking is not performed.
 
@@ -318,7 +361,8 @@ let verifier = OsslServerCertVerifier::builder_with_verifier(Arc::new(MyVerifier
 | IP address (SAN) | ✓ via `X509_VERIFY_PARAM_set1_ip_asc` |
 | Certificate validity window | ✓ pinned to rustls-provided timestamp |
 | OCSP revocation | ✗ not checked |
-| TLS handshake signatures | ✓ via `SUPPORTED_SIG_ALGS` (unchanged) |
+| TLS handshake signatures (classical) | ✓ via `SUPPORTED_SIG_ALGS` |
+| TLS 1.3 handshake signatures (ML-DSA) | ✓ via `verify_ml_dsa_tls13_signature` |
 
 ---
 

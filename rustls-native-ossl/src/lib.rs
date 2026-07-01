@@ -53,6 +53,11 @@
 //!
 //! **Signature verification** — [`SUPPORTED_SIG_ALGS`] covers ECDSA (P-256
 //! and P-384), Ed25519, RSA-PSS, and RSA-PKCS1 across SHA-256/384/512.
+//! ML-DSA-44/65/87 TLS 1.3 verification is handled by
+//! [`verify_ml_dsa_tls13_signature`] (requires OpenSSL 3.3+).
+//!
+//! **Signing** — `sign::any_supported_type` loads ECDSA, Ed25519, RSA, and
+//! ML-DSA-44/65/87 private keys.  ML-DSA signing requires OpenSSL 3.3+.
 
 pub mod cert_verifier;
 mod hash;

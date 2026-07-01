@@ -17,7 +17,13 @@ The GitHub Actions workflow (`.github/workflows/ci.yml`) runs on:
 - Every push to `main`
 - Every pull request targeting `main`
 
-Jobs run on the `vdali` self-hosted runner inside the
+The upstream rustls compatibility canary (`.github/workflows/rustls-canary.yml`)
+runs on:
+
+- Weekly schedule (Monday 06:00 UTC)
+- Manual dispatch (`workflow_dispatch`)
+
+Both workflows run on the `vdali` self-hosted runner inside the
 `quay.io/hummingbird/rust:latest-builder` container.
 
 ## Native packages required
@@ -48,6 +54,7 @@ build ──┬── clippy
 
 fmt ──────── (independent)
 lint-workflows ── (independent)
+canary ────── (independent, not included in 'all')
 ```
 
 ## Job reference
@@ -60,6 +67,7 @@ lint-workflows ── (independent)
 | `clippy` | `cargo clippy --all-targets -- -D warnings` | Lint with pedantic clippy |
 | `doc` | `cargo doc --workspace --no-deps` | Build rustdoc (+ mdbook if present) |
 | `test` | `cargo test --workspace --all-targets` | Run the full test suite |
+| `canary` | patches `Cargo.toml` + build/clippy/test | Build and test against upstream `rustls` main (requires network; not included in `all`) |
 
 ## Using local-ci.sh
 

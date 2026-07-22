@@ -280,3 +280,52 @@ pub const DH_GENERATOR: &CStr = c"safeprime-generator";
 
 /// DH private key length — `OSSL_PKEY_PARAM_DH_PRIV_LEN` (`"priv_len"`).
 pub const DH_PRIV_LEN: &CStr = c"priv_len";
+
+// ── ML-DSA specific parameters ─────────────────────────────────────────────
+
+/// ML-DSA seed — `OSSL_PKEY_PARAM_ML_DSA_SEED` (`"seed"`).
+///
+/// Note: all post-quantum seed parameters (`ML_DSA_SEED`, `ML_KEM_SEED`,
+/// `SLH_DSA_SEED`) share the same underlying string `"seed"`.  OpenSSL
+/// disambiguates by key type context, not by the parameter name.
+pub const ML_DSA_SEED: &CStr = c"seed";
+
+/// ML-DSA input format preference — `OSSL_PKEY_PARAM_ML_DSA_INPUT_FORMATS`.
+pub const ML_DSA_INPUT_FORMATS: &CStr = c"ml-dsa.input_formats";
+
+/// ML-DSA output format preference — `OSSL_PKEY_PARAM_ML_DSA_OUTPUT_FORMATS`.
+pub const ML_DSA_OUTPUT_FORMATS: &CStr = c"ml-dsa.output_formats";
+
+/// ML-DSA prefer seed for keygen — `OSSL_PKEY_PARAM_ML_DSA_PREFER_SEED`.
+pub const ML_DSA_PREFER_SEED: &CStr = c"ml-dsa.prefer_seed";
+
+/// ML-DSA retain seed after keygen — `OSSL_PKEY_PARAM_ML_DSA_RETAIN_SEED`.
+pub const ML_DSA_RETAIN_SEED: &CStr = c"ml-dsa.retain_seed";
+
+// ── ML-KEM specific parameters ─────────────────────────────────────────────
+
+/// ML-KEM seed — `OSSL_PKEY_PARAM_ML_KEM_SEED` (`"seed"`).
+///
+/// Note: shares the same wire value `"seed"` as [`ML_DSA_SEED`] and
+/// [`SLH_DSA_SEED`]; disambiguated by key type context.
+pub const ML_KEM_SEED: &CStr = c"seed";
+
+/// ML-KEM input format preference — `OSSL_PKEY_PARAM_ML_KEM_INPUT_FORMATS`.
+pub const ML_KEM_INPUT_FORMATS: &CStr = c"ml-kem.input_formats";
+
+/// ML-KEM output format preference — `OSSL_PKEY_PARAM_ML_KEM_OUTPUT_FORMATS`.
+pub const ML_KEM_OUTPUT_FORMATS: &CStr = c"ml-kem.output_formats";
+
+/// ML-KEM prefer seed for keygen — `OSSL_PKEY_PARAM_ML_KEM_PREFER_SEED`.
+pub const ML_KEM_PREFER_SEED: &CStr = c"ml-kem.prefer_seed";
+
+/// ML-KEM retain seed after keygen — `OSSL_PKEY_PARAM_ML_KEM_RETAIN_SEED`.
+pub const ML_KEM_RETAIN_SEED: &CStr = c"ml-kem.retain_seed";
+
+// ── SLH-DSA specific parameters ────────────────────────────────────────────
+
+/// SLH-DSA seed — `OSSL_PKEY_PARAM_SLH_DSA_SEED` (`"seed"`).
+///
+/// Note: shares the same wire value `"seed"` as [`ML_DSA_SEED`] and
+/// [`ML_KEM_SEED`]; disambiguated by key type context.
+pub const SLH_DSA_SEED: &CStr = c"seed";

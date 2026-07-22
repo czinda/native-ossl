@@ -1,9 +1,12 @@
-//! `OSSL_PKEY_PARAM_*` name constants for [`ParamBuilder`](crate::params::ParamBuilder).
+//! `OSSL_PKEY_PARAM_*` name constants and `EVP_PKEY_*` type IDs for
+//! [`ParamBuilder`](crate::params::ParamBuilder) and key-type identification.
 //!
 //! OpenSSL's `EVP_PKEY_fromdata` and `EVP_PKEY_todata` use string-keyed
 //! parameters defined in `<openssl/core_names.h>`.  The constants below mirror
-//! the subset most commonly needed when importing or exporting RSA and EC key
-//! material.
+//! the subset most commonly needed when importing or exporting key material.
+//!
+//! The `EVP_PKEY_*` / `NID_*` integer constants are useful for matching
+//! against the return value of `EVP_PKEY_get_id()` (legacy key type ID).
 //!
 //! # Example
 //!
@@ -24,6 +27,172 @@
 //! ```
 
 use std::ffi::CStr;
+
+// ── EVP_PKEY type IDs (NID values) ─────────────────────────────────────────
+//
+// These mirror the `#define EVP_PKEY_*` macros from `<openssl/evp.h>`.
+// Each resolves to the underlying `NID_*` integer from `<openssl/obj_mac.h>`.
+
+/// `EVP_PKEY_NONE` — no key type (`NID_undef`).
+pub const EVP_PKEY_NONE: i32 = 0;
+
+// ── RSA family ──
+
+/// `EVP_PKEY_RSA` — RSA encryption (`NID_rsaEncryption`).
+pub const EVP_PKEY_RSA: i32 = 6;
+
+/// `EVP_PKEY_RSA2` — legacy RSA alias (`NID_rsa`).
+pub const EVP_PKEY_RSA2: i32 = 19;
+
+/// `EVP_PKEY_RSA_PSS` — RSA-PSS (`NID_rsassaPss`).
+pub const EVP_PKEY_RSA_PSS: i32 = 912;
+
+// ── DSA family ──
+
+/// `EVP_PKEY_DSA` — DSA (`NID_dsa`).
+pub const EVP_PKEY_DSA: i32 = 116;
+
+/// `EVP_PKEY_DSA1` — legacy DSA alias (`NID_dsa_2`).
+pub const EVP_PKEY_DSA1: i32 = 67;
+
+/// `EVP_PKEY_DSA2` — legacy DSA alias (`NID_dsaWithSHA`).
+pub const EVP_PKEY_DSA2: i32 = 66;
+
+/// `EVP_PKEY_DSA3` — legacy DSA alias (`NID_dsaWithSHA1`).
+pub const EVP_PKEY_DSA3: i32 = 113;
+
+/// `EVP_PKEY_DSA4` — legacy DSA alias (`NID_dsaWithSHA1_2`).
+pub const EVP_PKEY_DSA4: i32 = 70;
+
+// ── DH family ──
+
+/// `EVP_PKEY_DH` — DH key agreement (`NID_dhKeyAgreement`).
+pub const EVP_PKEY_DH: i32 = 28;
+
+/// `EVP_PKEY_DHX` — X9.42 DH (`NID_dhpublicnumber`).
+pub const EVP_PKEY_DHX: i32 = 920;
+
+// ── EC (Elliptic Curve) ──
+
+/// `EVP_PKEY_EC` — EC public key (`NID_X9_62_id_ecPublicKey`).
+pub const EVP_PKEY_EC: i32 = 408;
+
+/// `EVP_PKEY_SM2` — SM2 (Chinese national EC algorithm) (`NID_sm2`).
+pub const EVP_PKEY_SM2: i32 = 1172;
+
+// ── X25519 / X448 (key agreement) ──
+
+/// `EVP_PKEY_X25519` — X25519 ECDH (`NID_X25519`).
+pub const EVP_PKEY_X25519: i32 = 1034;
+
+/// `EVP_PKEY_X448` — X448 ECDH (`NID_X448`).
+pub const EVP_PKEY_X448: i32 = 1035;
+
+// ── Ed25519 / Ed448 (EdDSA signatures) ──
+
+/// `EVP_PKEY_ED25519` — Ed25519 (`NID_ED25519`).
+pub const EVP_PKEY_ED25519: i32 = 1087;
+
+/// `EVP_PKEY_ED448` — Ed448 (`NID_ED448`).
+pub const EVP_PKEY_ED448: i32 = 1088;
+
+// ── ML-DSA (FIPS 204, post-quantum signatures) ──
+
+/// `EVP_PKEY_ML_DSA_44` — ML-DSA-44 (`NID_ML_DSA_44`).
+pub const EVP_PKEY_ML_DSA_44: i32 = 1457;
+
+/// `EVP_PKEY_ML_DSA_65` — ML-DSA-65 (`NID_ML_DSA_65`).
+pub const EVP_PKEY_ML_DSA_65: i32 = 1458;
+
+/// `EVP_PKEY_ML_DSA_87` — ML-DSA-87 (`NID_ML_DSA_87`).
+pub const EVP_PKEY_ML_DSA_87: i32 = 1459;
+
+// ── ML-KEM (FIPS 203, post-quantum key encapsulation) ──
+//
+// Note: OpenSSL defines `EVP_PKEY_ML_KEM_*` only in an internal header
+// (`include/crypto/ml_kem.h`), but the NID values are public.
+
+/// ML-KEM-512 (`NID_ML_KEM_512`).
+pub const EVP_PKEY_ML_KEM_512: i32 = 1454;
+
+/// ML-KEM-768 (`NID_ML_KEM_768`).
+pub const EVP_PKEY_ML_KEM_768: i32 = 1455;
+
+/// ML-KEM-1024 (`NID_ML_KEM_1024`).
+pub const EVP_PKEY_ML_KEM_1024: i32 = 1456;
+
+// ── SLH-DSA (FIPS 205, post-quantum hash-based signatures) ──
+
+/// `EVP_PKEY_SLH_DSA_SHA2_128S` — SLH-DSA-SHA2-128s (`NID_SLH_DSA_SHA2_128s`).
+pub const EVP_PKEY_SLH_DSA_SHA2_128S: i32 = 1460;
+
+/// `EVP_PKEY_SLH_DSA_SHA2_128F` — SLH-DSA-SHA2-128f (`NID_SLH_DSA_SHA2_128f`).
+pub const EVP_PKEY_SLH_DSA_SHA2_128F: i32 = 1461;
+
+/// `EVP_PKEY_SLH_DSA_SHA2_192S` — SLH-DSA-SHA2-192s (`NID_SLH_DSA_SHA2_192s`).
+pub const EVP_PKEY_SLH_DSA_SHA2_192S: i32 = 1462;
+
+/// `EVP_PKEY_SLH_DSA_SHA2_192F` — SLH-DSA-SHA2-192f (`NID_SLH_DSA_SHA2_192f`).
+pub const EVP_PKEY_SLH_DSA_SHA2_192F: i32 = 1463;
+
+/// `EVP_PKEY_SLH_DSA_SHA2_256S` — SLH-DSA-SHA2-256s (`NID_SLH_DSA_SHA2_256s`).
+pub const EVP_PKEY_SLH_DSA_SHA2_256S: i32 = 1464;
+
+/// `EVP_PKEY_SLH_DSA_SHA2_256F` — SLH-DSA-SHA2-256f (`NID_SLH_DSA_SHA2_256f`).
+pub const EVP_PKEY_SLH_DSA_SHA2_256F: i32 = 1465;
+
+/// `EVP_PKEY_SLH_DSA_SHAKE_128S` — SLH-DSA-SHAKE-128s (`NID_SLH_DSA_SHAKE_128s`).
+pub const EVP_PKEY_SLH_DSA_SHAKE_128S: i32 = 1466;
+
+/// `EVP_PKEY_SLH_DSA_SHAKE_128F` — SLH-DSA-SHAKE-128f (`NID_SLH_DSA_SHAKE_128f`).
+pub const EVP_PKEY_SLH_DSA_SHAKE_128F: i32 = 1467;
+
+/// `EVP_PKEY_SLH_DSA_SHAKE_192S` — SLH-DSA-SHAKE-192s (`NID_SLH_DSA_SHAKE_192s`).
+pub const EVP_PKEY_SLH_DSA_SHAKE_192S: i32 = 1468;
+
+/// `EVP_PKEY_SLH_DSA_SHAKE_192F` — SLH-DSA-SHAKE-192f (`NID_SLH_DSA_SHAKE_192f`).
+pub const EVP_PKEY_SLH_DSA_SHAKE_192F: i32 = 1469;
+
+/// `EVP_PKEY_SLH_DSA_SHAKE_256S` — SLH-DSA-SHAKE-256s (`NID_SLH_DSA_SHAKE_256s`).
+pub const EVP_PKEY_SLH_DSA_SHAKE_256S: i32 = 1470;
+
+/// `EVP_PKEY_SLH_DSA_SHAKE_256F` — SLH-DSA-SHAKE-256f (`NID_SLH_DSA_SHAKE_256f`).
+pub const EVP_PKEY_SLH_DSA_SHAKE_256F: i32 = 1471;
+
+// ── HSS/LMS (hash-based stateful signatures) ──
+
+/// `EVP_PKEY_HSS_LMS` — HSS/LMS (`NID_id_alg_hss_lms_hashsig`).
+pub const EVP_PKEY_HSS_LMS: i32 = 1501;
+
+/// `EVP_PKEY_KEYMGMT` — provider-only key type (no legacy NID).
+pub const EVP_PKEY_KEYMGMT: i32 = -1;
+
+// ── EC named-curve NIDs ────────────────────────────────────────────────────
+//
+// Common named curves from `<openssl/obj_mac.h>`.  Use with
+// `EVP_PKEY_CTX_set_ec_paramgen_curve_nid` or for matching against the
+// curve NID returned from an EC key.
+
+/// P-256 / secp256r1 (`NID_X9_62_prime256v1`).
+pub const NID_X9_62_PRIME256V1: i32 = 415;
+
+/// P-384 / secp384r1 (`NID_secp384r1`).
+pub const NID_SECP384R1: i32 = 715;
+
+/// P-521 / secp521r1 (`NID_secp521r1`).
+pub const NID_SECP521R1: i32 = 716;
+
+/// secp256k1 — Bitcoin/Ethereum curve (`NID_secp256k1`).
+pub const NID_SECP256K1: i32 = 714;
+
+/// brainpoolP256r1 (`NID_brainpoolP256r1`).
+pub const NID_BRAINPOOLP256R1: i32 = 927;
+
+/// brainpoolP384r1 (`NID_brainpoolP384r1`).
+pub const NID_BRAINPOOLP384R1: i32 = 931;
+
+/// brainpoolP512r1 (`NID_brainpoolP512r1`).
+pub const NID_BRAINPOOLP512R1: i32 = 933;
 
 // ── RSA key parameters ──────────────────────────────────────────────────────
 

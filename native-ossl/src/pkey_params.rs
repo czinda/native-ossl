@@ -85,3 +85,29 @@ pub const USE_COFACTOR_ECDH: &CStr = c"use-cofactor-flag";
 
 /// Encoded public key (octet string) — `OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY` (`"encoded-pub-key"`).
 pub const ENCODED_PUBLIC_KEY: &CStr = c"encoded-pub-key";
+
+// ── DH / DSA (FFC) domain parameters ───────────────────────────────────────
+
+/// DH/DSA prime *p* — `OSSL_PKEY_PARAM_FFC_P` (`"p"`).
+pub const FFC_P: &CStr = c"p";
+
+/// DH/DSA subprime *q* — `OSSL_PKEY_PARAM_FFC_Q` (`"q"`).
+pub const FFC_Q: &CStr = c"q";
+
+/// DH/DSA generator *g* — `OSSL_PKEY_PARAM_FFC_G` (`"g"`).
+pub const FFC_G: &CStr = c"g";
+
+/// DH/DSA cofactor *j* — `OSSL_PKEY_PARAM_FFC_COFACTOR` (`"j"`).
+pub const FFC_COFACTOR: &CStr = c"j";
+
+/// DH/DSA prime bit-length — `OSSL_PKEY_PARAM_FFC_PBITS` (`"pbits"`).
+pub const FFC_PBITS: &CStr = c"pbits";
+
+/// DH/DSA subprime bit-length — `OSSL_PKEY_PARAM_FFC_QBITS` (`"qbits"`).
+pub const FFC_QBITS: &CStr = c"qbits";
+
+/// DH safe-prime generator — `OSSL_PKEY_PARAM_DH_GENERATOR` (`"safeprime-generator"`).
+pub const DH_GENERATOR: &CStr = c"safeprime-generator";
+
+/// DH private key length — `OSSL_PKEY_PARAM_DH_PRIV_LEN` (`"priv_len"`).
+pub const DH_PRIV_LEN: &CStr = c"priv_len";

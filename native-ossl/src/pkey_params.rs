@@ -329,3 +329,35 @@ pub const ML_KEM_RETAIN_SEED: &CStr = c"ml-kem.retain_seed";
 /// Note: shares the same wire value `"seed"` as [`ML_DSA_SEED`] and
 /// [`ML_KEM_SEED`]; disambiguated by key type context.
 pub const SLH_DSA_SEED: &CStr = c"seed";
+
+// ── Common query / operation parameters ────────────────────────────────────
+
+/// Key size in bits — `OSSL_PKEY_PARAM_BITS` (`"bits"`).
+pub const BITS: &CStr = c"bits";
+
+/// Security strength in bits — `OSSL_PKEY_PARAM_SECURITY_BITS` (`"security-bits"`).
+pub const SECURITY_BITS: &CStr = c"security-bits";
+
+/// Maximum output size in bytes — `OSSL_PKEY_PARAM_MAX_SIZE` (`"max-size"`).
+pub const MAX_SIZE: &CStr = c"max-size";
+
+/// Default digest algorithm name — `OSSL_PKEY_PARAM_DEFAULT_DIGEST` (`"default-digest"`).
+pub const DEFAULT_DIGEST: &CStr = c"default-digest";
+
+/// Mandatory digest algorithm name — `OSSL_PKEY_PARAM_MANDATORY_DIGEST` (`"mandatory-digest"`).
+pub const MANDATORY_DIGEST: &CStr = c"mandatory-digest";
+
+/// Padding mode — `OSSL_PKEY_PARAM_PAD_MODE` (`"pad-mode"`).
+pub const PAD_MODE: &CStr = c"pad-mode";
+
+/// Digest algorithm name — `OSSL_PKEY_PARAM_DIGEST` (`"digest"`).
+pub const DIGEST: &CStr = c"digest";
+
+/// MGF1 digest algorithm — `OSSL_PKEY_PARAM_MGF1_DIGEST` (`"mgf1-digest"`).
+pub const MGF1_DIGEST: &CStr = c"mgf1-digest";
+
+/// Signature context string — `OSSL_SIGNATURE_PARAM_CONTEXT_STRING` (`"context-string"`).
+pub const CONTEXT_STRING: &CStr = c"context-string";
+
+/// Algorithm ID (DER-encoded `AlgorithmIdentifier`) — `OSSL_PKEY_PARAM_ALGORITHM_ID`.
+pub const ALGORITHM_ID: &CStr = c"algorithm-id";

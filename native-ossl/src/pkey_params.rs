@@ -2,7 +2,7 @@
 //!
 //! OpenSSL's `EVP_PKEY_fromdata` and `EVP_PKEY_todata` use string-keyed
 //! parameters defined in `<openssl/core_names.h>`.  The constants below mirror
-//! the subset most commonly needed when importing or exporting RSA key
+//! the subset most commonly needed when importing or exporting RSA and EC key
 //! material.
 //!
 //! # Example
@@ -56,3 +56,32 @@ pub const RSA_PRIMES: &CStr = c"primes";
 
 /// RSA PSS salt length — `OSSL_PKEY_PARAM_RSA_PSS_SALTLEN` (`"saltlen"`).
 pub const RSA_PSS_SALTLEN: &CStr = c"saltlen";
+
+// ── EC / DH shared key parameters ──────────────────────────────────────────
+
+/// EC/DH group (curve) name — `OSSL_PKEY_PARAM_GROUP_NAME` (`"group"`).
+pub const GROUP_NAME: &CStr = c"group";
+
+/// Public key (octet string) — `OSSL_PKEY_PARAM_PUB_KEY` (`"pub"`).
+pub const PUB_KEY: &CStr = c"pub";
+
+/// Private key / EC private scalar — `OSSL_PKEY_PARAM_PRIV_KEY` (`"priv"`).
+pub const PRIV_KEY: &CStr = c"priv";
+
+/// EC public-key affine X coordinate — `OSSL_PKEY_PARAM_EC_PUB_X` (`"qx"`).
+pub const EC_PUB_X: &CStr = c"qx";
+
+/// EC public-key affine Y coordinate — `OSSL_PKEY_PARAM_EC_PUB_Y` (`"qy"`).
+pub const EC_PUB_Y: &CStr = c"qy";
+
+/// EC point conversion format — `OSSL_PKEY_PARAM_EC_POINT_CONVERSION_FORMAT` (`"point-format"`).
+pub const EC_POINT_CONVERSION_FORMAT: &CStr = c"point-format";
+
+/// EC encoding (named curve vs explicit) — `OSSL_PKEY_PARAM_EC_ENCODING` (`"encoding"`).
+pub const EC_ENCODING: &CStr = c"encoding";
+
+/// Use cofactor ECDH — `OSSL_PKEY_PARAM_USE_COFACTOR_ECDH` (`"use-cofactor-flag"`).
+pub const USE_COFACTOR_ECDH: &CStr = c"use-cofactor-flag";
+
+/// Encoded public key (octet string) — `OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY` (`"encoded-pub-key"`).
+pub const ENCODED_PUBLIC_KEY: &CStr = c"encoded-pub-key";

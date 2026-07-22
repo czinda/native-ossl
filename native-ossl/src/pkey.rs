@@ -2883,4 +2883,60 @@ mod tests {
             "PKCS#8 round-tripped RSA key must match the original"
         );
     }
+
+    /// Regression: EC key built from raw components via `from_params` with
+    /// `pkey_params::PRIV_KEY` (not `"d"`) must survive a PKCS#8 DER
+    /// round-trip.
+    ///
+    /// Using `"d"` instead of `"priv"` causes OpenSSL to silently drop the
+    /// private scalar, and the subsequent `to_pkcs8_der()` call fails.
+    #[test]
+    fn ec_from_params_pkcs8_round_trip() {
+        use crate::pkey_params;
+
+        // Generate a reference EC P-256 key and export its components.
+        let mut kgen = KeygenCtx::new(c"EC").expect("create EC keygen ctx");
+        let gen_params = crate::params::ParamBuilder::new()
+            .expect("new ParamBuilder")
+            .push_utf8_string(pkey_params::GROUP_NAME, c"prime256v1")
+            .expect("push group name")
+            .build()
+            .expect("build EC gen params");
+        kgen.set_params(&gen_params).expect("set EC keygen params");
+        let orig = kgen.generate().expect("generate EC key");
+        let exported = orig.export().expect("export EC key");
+
+        let priv_bn = exported
+            .get_bn(pkey_params::PRIV_KEY)
+            .expect("extract EC priv key");
+        let pub_oct = exported
+            .get_octet_string(pkey_params::PUB_KEY)
+            .expect("extract EC pub key");
+
+        // Rebuild using the pkey_params constants — the point of the test.
+        let params = crate::params::ParamBuilder::new()
+            .expect("new ParamBuilder")
+            .push_utf8_string(pkey_params::GROUP_NAME, c"prime256v1")
+            .expect("push group name")
+            .push_bn(pkey_params::PRIV_KEY, &priv_bn)
+            .expect("push priv key")
+            .push_octet_slice(pkey_params::PUB_KEY, pub_oct)
+            .expect("push pub key")
+            .build()
+            .expect("build EC params");
+
+        let rebuilt = Pkey::<Private>::from_params(None, c"EC", &params).expect("from_params EC");
+
+        // Using "d" instead of "priv" causes this to fail.
+        let pkcs8 = rebuilt
+            .to_pkcs8_der()
+            .expect("PKCS#8 DER export -- using 'd' instead of 'priv' causes failure here");
+        assert!(!pkcs8.is_empty());
+
+        let reloaded = Pkey::<Private>::from_der(&pkcs8).expect("reload EC from PKCS#8 DER");
+        assert!(
+            orig.public_eq(&reloaded),
+            "PKCS#8 round-tripped EC key must match the original"
+        );
+    }
 }

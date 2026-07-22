@@ -2808,4 +2808,79 @@ mod tests {
         let der = key.to_der_legacy().unwrap();
         assert!(!der.is_empty(), "legacy DER for RSA must be non-empty");
     }
+
+    /// Regression: RSA key built from raw components via `from_params` with the
+    /// correct `pkey_params::RSA_*` constants must survive a PKCS#8 DER
+    /// round-trip.
+    ///
+    /// Using the wrong parameter names (`"p"` instead of `"rsa-factor1"`, etc.)
+    /// causes OpenSSL to silently drop the CRT components, and the subsequent
+    /// `to_pkcs8_der()` call fails with `ASN1_R_ILLEGAL_ZERO_CONTENT`.
+    #[test]
+    #[allow(clippy::many_single_char_names)]
+    fn rsa_from_params_pkcs8_round_trip() {
+        use crate::pkey_params;
+
+        // Generate a reference RSA key and export its components.
+        let orig = KeygenCtx::new(c"RSA")
+            .expect("create RSA keygen ctx")
+            .generate()
+            .expect("generate RSA key");
+        let exported = orig.export().expect("export RSA key");
+
+        let n = exported.get_bn(pkey_params::RSA_N).expect("extract RSA N");
+        let e = exported.get_bn(pkey_params::RSA_E).expect("extract RSA E");
+        let d = exported.get_bn(pkey_params::RSA_D).expect("extract RSA D");
+        let p = exported
+            .get_bn(pkey_params::RSA_FACTOR1)
+            .expect("extract RSA factor1");
+        let q = exported
+            .get_bn(pkey_params::RSA_FACTOR2)
+            .expect("extract RSA factor2");
+        let dp = exported
+            .get_bn(pkey_params::RSA_EXPONENT1)
+            .expect("extract RSA exponent1");
+        let dq = exported
+            .get_bn(pkey_params::RSA_EXPONENT2)
+            .expect("extract RSA exponent2");
+        let qi = exported
+            .get_bn(pkey_params::RSA_COEFFICIENT1)
+            .expect("extract RSA coefficient1");
+
+        // Rebuild using the pkey_params constants — the point of the test.
+        let params = crate::params::ParamBuilder::new()
+            .expect("new ParamBuilder")
+            .push_bn(pkey_params::RSA_N, &n)
+            .expect("push RSA N")
+            .push_bn(pkey_params::RSA_E, &e)
+            .expect("push RSA E")
+            .push_bn(pkey_params::RSA_D, &d)
+            .expect("push RSA D")
+            .push_bn(pkey_params::RSA_FACTOR1, &p)
+            .expect("push RSA factor1")
+            .push_bn(pkey_params::RSA_FACTOR2, &q)
+            .expect("push RSA factor2")
+            .push_bn(pkey_params::RSA_EXPONENT1, &dp)
+            .expect("push RSA exponent1")
+            .push_bn(pkey_params::RSA_EXPONENT2, &dq)
+            .expect("push RSA exponent2")
+            .push_bn(pkey_params::RSA_COEFFICIENT1, &qi)
+            .expect("push RSA coefficient1")
+            .build()
+            .expect("build RSA params");
+
+        let rebuilt = Pkey::<Private>::from_params(None, c"RSA", &params).expect("from_params RSA");
+
+        // Wrong param names cause ASN1_R_ILLEGAL_ZERO_CONTENT here.
+        let pkcs8 = rebuilt
+            .to_pkcs8_der()
+            .expect("PKCS#8 DER export -- wrong param names cause ASN1_R_ILLEGAL_ZERO_CONTENT");
+        assert!(!pkcs8.is_empty());
+
+        let reloaded = Pkey::<Private>::from_der(&pkcs8).expect("reload RSA from PKCS#8 DER");
+        assert!(
+            orig.public_eq(&reloaded),
+            "PKCS#8 round-tripped RSA key must match the original"
+        );
+    }
 }

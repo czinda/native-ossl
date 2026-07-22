@@ -13,6 +13,7 @@ pub mod ocsp;
 pub mod params;
 pub mod pkcs12;
 pub mod pkey;
+pub mod pkey_params;
 pub mod rand;
 pub mod ssl;
 pub mod util;

@@ -64,7 +64,9 @@ pub struct Pkey<T> {
     _role: PhantomData<T>,
 }
 
-// SAFETY: `EVP_PKEY` is reference-counted.
+// SAFETY: `EVP_PKEY` uses atomic reference counting (`EVP_PKEY_up_ref` /
+// `EVP_PKEY_free`).  Key material is immutable after construction; all
+// read-only operations are thread-safe in OpenSSL 3.x.
 unsafe impl<T> Send for Pkey<T> {}
 unsafe impl<T> Sync for Pkey<T> {}
 
@@ -1704,8 +1706,9 @@ pub struct RawSigner {
     ctx: *mut sys::EVP_PKEY_CTX,
 }
 
-// SAFETY: EVP_PKEY_CTX is not thread-safe on a shared pointer, but
-// RawSigner owns its ctx exclusively and &mut self enforces single-caller.
+// SAFETY: `EVP_PKEY_CTX` is not thread-safe for concurrent access, but
+// `RawSigner` owns its context exclusively and all mutating methods take
+// `&mut self`, enforcing single-caller access.
 unsafe impl Send for RawSigner {}
 
 impl RawSigner {
@@ -1846,6 +1849,9 @@ pub struct RawVerifier {
     ctx: *mut sys::EVP_PKEY_CTX,
 }
 
+// SAFETY: `EVP_PKEY_CTX` is not thread-safe for concurrent access, but
+// `RawVerifier` owns its context exclusively and all mutating methods take
+// `&mut self`, enforcing single-caller access.
 unsafe impl Send for RawVerifier {}
 
 impl RawVerifier {
@@ -1985,6 +1991,9 @@ pub struct MessageSigner {
     ctx: *mut sys::EVP_PKEY_CTX,
 }
 
+// SAFETY: `EVP_PKEY_CTX` is not thread-safe for concurrent access, but
+// `MessageSigner` owns its context exclusively and all mutating methods take
+// `&mut self`, enforcing single-caller access.
 #[cfg(ossl320)]
 unsafe impl Send for MessageSigner {}
 
@@ -2173,6 +2182,9 @@ pub struct MessageVerifier {
     ctx: *mut sys::EVP_PKEY_CTX,
 }
 
+// SAFETY: `EVP_PKEY_CTX` is not thread-safe for concurrent access, but
+// `MessageVerifier` owns its context exclusively and all mutating methods take
+// `&mut self`, enforcing single-caller access.
 #[cfg(ossl320)]
 unsafe impl Send for MessageVerifier {}
 

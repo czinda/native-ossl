@@ -1415,14 +1415,13 @@ impl PkeyEncryptCtx {
             unsafe { sys::EVP_PKEY_CTX_free(ptr) };
             e
         })?;
-        let ctx = PkeyEncryptCtx { ptr };
         if let Some(p) = params {
-            crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(ctx.ptr, p.as_ptr())).map_err(|e| {
+            crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(ptr, p.as_ptr())).map_err(|e| {
                 unsafe { sys::EVP_PKEY_CTX_free(ptr) };
                 e
             })?;
         }
-        Ok(ctx)
+        Ok(PkeyEncryptCtx { ptr })
     }
 
     /// Configure parameters (e.g. RSA padding mode).
@@ -1500,14 +1499,13 @@ impl PkeyDecryptCtx {
             unsafe { sys::EVP_PKEY_CTX_free(ptr) };
             e
         })?;
-        let ctx = PkeyDecryptCtx { ptr };
         if let Some(p) = params {
-            crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(ctx.ptr, p.as_ptr())).map_err(|e| {
+            crate::ossl_call!(sys::EVP_PKEY_CTX_set_params(ptr, p.as_ptr())).map_err(|e| {
                 unsafe { sys::EVP_PKEY_CTX_free(ptr) };
                 e
             })?;
         }
-        Ok(ctx)
+        Ok(PkeyDecryptCtx { ptr })
     }
 
     /// Configure parameters.

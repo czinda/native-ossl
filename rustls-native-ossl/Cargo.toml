@@ -21,7 +21,7 @@ rustls-pki-types.workspace = true
 # Integration tests use native-ossl directly for key generation, cert
 # building, and PQC primitives (KeygenCtx, X509Builder, EncapCtx, etc.)
 # that are not re-exported through rustls-native-ossl.
-native-ossl = { path = "../native-ossl", version = "0.1.12" }
+native-ossl = { path = "../native-ossl", version = "0.1.13" }
 
 [lints]
 workspace = true

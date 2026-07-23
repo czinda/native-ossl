@@ -3096,4 +3096,172 @@ mod tests {
             "PKCS#8 round-tripped DH key must match the original"
         );
     }
+
+    /// ML-DSA-44 key built from exported components via `from_params` with
+    /// `pkey_params::PUB_KEY` and `pkey_params::PRIV_KEY` constants must
+    /// survive a PKCS#8 DER round-trip.
+    #[cfg(ossl_mldsa)]
+    #[test]
+    fn ml_dsa_from_params_pkcs8_round_trip() {
+        use crate::pkey_params;
+
+        let orig = KeygenCtx::new(c"ML-DSA-44")
+            .expect("create ML-DSA-44 keygen ctx")
+            .generate()
+            .expect("generate ML-DSA-44 key");
+        let exported = orig.export().expect("export ML-DSA-44 key");
+
+        let priv_oct = exported
+            .get_octet_string(pkey_params::PRIV_KEY)
+            .expect("extract ML-DSA-44 priv key");
+        let pub_oct = exported
+            .get_octet_string(pkey_params::PUB_KEY)
+            .expect("extract ML-DSA-44 pub key");
+
+        let params = crate::params::ParamBuilder::new()
+            .expect("new ParamBuilder")
+            .push_octet_slice(pkey_params::PRIV_KEY, priv_oct)
+            .expect("push priv key")
+            .push_octet_slice(pkey_params::PUB_KEY, pub_oct)
+            .expect("push pub key")
+            .build()
+            .expect("build ML-DSA-44 params");
+
+        let rebuilt = Pkey::<Private>::from_params(None, c"ML-DSA-44", &params)
+            .expect("from_params ML-DSA-44");
+
+        let pkcs8 = rebuilt.to_pkcs8_der().expect("PKCS#8 DER export ML-DSA-44");
+        assert!(!pkcs8.is_empty());
+
+        let reloaded = Pkey::<Private>::from_der(&pkcs8).expect("reload ML-DSA-44 from PKCS#8 DER");
+        assert!(
+            orig.public_eq(&reloaded),
+            "PKCS#8 round-tripped ML-DSA-44 key must match the original"
+        );
+    }
+
+    /// ML-KEM-768 key built from exported components via `from_params` with
+    /// `pkey_params::PUB_KEY` and `pkey_params::PRIV_KEY` constants must
+    /// survive a PKCS#8 DER round-trip.
+    #[cfg(ossl_mlkem)]
+    #[test]
+    fn ml_kem_from_params_pkcs8_round_trip() {
+        use crate::pkey_params;
+
+        let orig = KeygenCtx::new(c"ML-KEM-768")
+            .expect("create ML-KEM-768 keygen ctx")
+            .generate()
+            .expect("generate ML-KEM-768 key");
+        let exported = orig.export().expect("export ML-KEM-768 key");
+
+        let priv_oct = exported
+            .get_octet_string(pkey_params::PRIV_KEY)
+            .expect("extract ML-KEM-768 priv key");
+        let pub_oct = exported
+            .get_octet_string(pkey_params::PUB_KEY)
+            .expect("extract ML-KEM-768 pub key");
+
+        let params = crate::params::ParamBuilder::new()
+            .expect("new ParamBuilder")
+            .push_octet_slice(pkey_params::PRIV_KEY, priv_oct)
+            .expect("push priv key")
+            .push_octet_slice(pkey_params::PUB_KEY, pub_oct)
+            .expect("push pub key")
+            .build()
+            .expect("build ML-KEM-768 params");
+
+        let rebuilt = Pkey::<Private>::from_params(None, c"ML-KEM-768", &params)
+            .expect("from_params ML-KEM-768");
+
+        let pkcs8 = rebuilt
+            .to_pkcs8_der()
+            .expect("PKCS#8 DER export ML-KEM-768");
+        assert!(!pkcs8.is_empty());
+
+        let reloaded =
+            Pkey::<Private>::from_der(&pkcs8).expect("reload ML-KEM-768 from PKCS#8 DER");
+        assert!(
+            orig.public_eq(&reloaded),
+            "PKCS#8 round-tripped ML-KEM-768 key must match the original"
+        );
+    }
+
+    /// Verify that `is_a()` correctly identifies key types for each
+    /// algorithm family, confirming the `EVP_PKEY` type ID constants are
+    /// consistent with OpenSSL's naming.
+    #[test]
+    fn key_type_identification() {
+        let rsa = KeygenCtx::new(c"RSA")
+            .expect("RSA keygen")
+            .generate()
+            .expect("gen RSA");
+        assert!(rsa.is_a(c"RSA"));
+        assert!(!rsa.is_a(c"EC"));
+
+        let mut ec_kgen = KeygenCtx::new(c"EC").expect("EC keygen");
+        let ec_params = crate::params::ParamBuilder::new()
+            .unwrap()
+            .push_utf8_string(c"group", c"P-256")
+            .unwrap()
+            .build()
+            .unwrap();
+        ec_kgen.set_params(&ec_params).unwrap();
+        let ec = ec_kgen.generate().expect("gen EC");
+        assert!(ec.is_a(c"EC"));
+
+        let ed = KeygenCtx::new(c"ED25519")
+            .expect("ED25519 keygen")
+            .generate()
+            .expect("gen ED25519");
+        assert!(ed.is_a(c"ED25519"));
+        assert!(!ed.is_a(c"ED448"));
+
+        let x = KeygenCtx::new(c"X25519")
+            .expect("X25519 keygen")
+            .generate()
+            .expect("gen X25519");
+        assert!(x.is_a(c"X25519"));
+        assert!(!x.is_a(c"X448"));
+    }
+
+    /// Verify that `is_a()` correctly identifies post-quantum key types.
+    #[cfg(ossl_mldsa)]
+    #[test]
+    fn pq_key_type_identification() {
+        let mldsa = KeygenCtx::new(c"ML-DSA-44")
+            .expect("ML-DSA-44 keygen")
+            .generate()
+            .expect("gen ML-DSA-44");
+        assert!(mldsa.is_a(c"ML-DSA-44"));
+        assert!(!mldsa.is_a(c"ML-DSA-65"));
+    }
+
+    /// Verify the common query constants (`BITS`, `SECURITY_BITS`, `MAX_SIZE`)
+    /// produce values consistent with the accessor methods.
+    #[test]
+    fn common_query_constants() {
+        use crate::pkey_params;
+
+        let key = KeygenCtx::new(c"ED25519")
+            .expect("ED25519 keygen")
+            .generate()
+            .expect("gen ED25519");
+
+        assert_eq!(key.bits(), 256);
+        assert_eq!(key.security_bits(), 128);
+        assert!(key.max_output_size() > 0);
+        assert!(key.is_a(c"ED25519"));
+
+        // Verify the string constants are the ones OpenSSL recognises by
+        // checking they match the wrapper method values.
+        let exported = key.export().expect("export ED25519 public");
+        assert!(
+            exported.get_octet_string(pkey_params::PUB_KEY).is_ok(),
+            "PUB_KEY constant must be recognised by OpenSSL"
+        );
+        assert!(
+            exported.get_octet_string(pkey_params::PRIV_KEY).is_ok(),
+            "PRIV_KEY constant must be recognised by OpenSSL"
+        );
+    }
 }

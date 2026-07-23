@@ -93,6 +93,7 @@ impl<T: HasParams> Pkey<T> {
     /// `ptr` must be a valid, non-null `EVP_PKEY*` that the caller is giving up ownership of.
     #[must_use]
     pub unsafe fn from_ptr(ptr: *mut sys::EVP_PKEY) -> Self {
+        debug_assert!(!ptr.is_null());
         Pkey {
             ptr,
             _role: PhantomData,

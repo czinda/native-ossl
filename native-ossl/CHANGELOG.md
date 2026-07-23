@@ -8,6 +8,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.1.13] — 2026-07-23
+
+### Added
+
+- `pkey_params` module — a comprehensive set of constants for key import/export
+  and type identification, mirroring OpenSSL's `<openssl/core_names.h>` and
+  `<openssl/evp.h>` definitions:
+  - `OSSL_PKEY_PARAM_*` string constants (`&CStr`) for RSA, EC, DH/DSA (FFC),
+    ML-DSA, ML-KEM, SLH-DSA, and common query parameters (bits, security-bits,
+    digest, pad-mode, etc.)
+  - `EVP_PKEY_*` type-ID constants (`i32`) for identifying key algorithms at
+    runtime, including post-quantum families (ML-DSA, ML-KEM, SLH-DSA, HSS/LMS)
+  - EC named-curve NIDs: P-256, P-384, P-521, secp256k1, brainpoolP256/384/512r1
+- Round-trip tests for `Pkey::from_params` covering Ed25519, X25519, DH, ML-DSA,
+  and ML-KEM; key-type identification tests exercising `EVP_PKEY_*` constants
+- Expanded `SAFETY` comments on all `unsafe impl Send`/`Sync` declarations for
+  `Pkey`, `RawSigner`, `RawVerifier`, `MessageSigner`, and `MessageVerifier`
+
+### Fixed
+
+- Prevent double-free in `PkeyEncryptCtx::new` and `PkeyDecryptCtx::new` when
+  `set_params` fails: parameters are now applied before constructing the wrapper
+  struct, so the `EVP_PKEY_CTX` is freed exactly once on error
+- Assert that `EVP_PKEY_up_ref` and `EVP_SIGNATURE_up_ref` succeed in `Clone`
+  and `From` impls — a failed `up_ref` (theoretically impossible but worth
+  guarding) now panics immediately instead of silently producing a
+  dangling-refcount wrapper
+- Add `debug_assert!(!ptr.is_null())` in `Pkey::from_ptr` to catch null-pointer
+  misuse in debug builds
+
 ## [0.1.12] — 2026-06-24
 
 ### Added
@@ -195,7 +225,10 @@ functional changes to this crate.
 - Cfg flags forwarded from `native-ossl-sys`: `ossl320`, `ossl_v400`, and PQC algorithm flags (`ossl_mlkem`, `ossl_mldsa`, `ossl_slhdsa`)
 - `fips-provider` feature flag (enables internal FIPS provider APIs from `native-ossl-sys`)
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.10...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.13...HEAD
+[0.1.13]: https://codeberg.org/abbra/native-ossl/compare/v0.1.12...v0.1.13
+[0.1.12]: https://codeberg.org/abbra/native-ossl/compare/v0.1.11...v0.1.12
+[0.1.11]: https://codeberg.org/abbra/native-ossl/compare/v0.1.10...v0.1.11
 [0.1.10]: https://codeberg.org/abbra/native-ossl/compare/v0.1.9...v0.1.10
 [0.1.9]: https://codeberg.org/abbra/native-ossl/compare/v0.1.8...v0.1.9
 [0.1.8]: https://codeberg.org/abbra/native-ossl/compare/v0.1.7...v0.1.8

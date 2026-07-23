@@ -70,7 +70,8 @@ unsafe impl<T> Sync for Pkey<T> {}
 
 impl<T> Clone for Pkey<T> {
     fn clone(&self) -> Self {
-        unsafe { sys::EVP_PKEY_up_ref(self.ptr) };
+        let rc = unsafe { sys::EVP_PKEY_up_ref(self.ptr) };
+        assert_eq!(rc, 1, "EVP_PKEY_up_ref failed");
         Pkey {
             ptr: self.ptr,
             _role: PhantomData,
@@ -712,7 +713,8 @@ impl Pkey<Public> {
 // Upcast: every `Pkey<Private>` can be viewed as `Pkey<Public>`.
 impl From<Pkey<Private>> for Pkey<Public> {
     fn from(k: Pkey<Private>) -> Self {
-        unsafe { sys::EVP_PKEY_up_ref(k.ptr) };
+        let rc = unsafe { sys::EVP_PKEY_up_ref(k.ptr) };
+        assert_eq!(rc, 1, "EVP_PKEY_up_ref failed");
         Pkey {
             ptr: k.ptr,
             _role: PhantomData,
@@ -1952,7 +1954,8 @@ impl SigAlg {
 #[cfg(ossl320)]
 impl Clone for SigAlg {
     fn clone(&self) -> Self {
-        unsafe { sys::EVP_SIGNATURE_up_ref(self.ptr) };
+        let rc = unsafe { sys::EVP_SIGNATURE_up_ref(self.ptr) };
+        assert_eq!(rc, 1, "EVP_SIGNATURE_up_ref failed");
         SigAlg { ptr: self.ptr }
     }
 }

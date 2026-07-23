@@ -2953,4 +2953,147 @@ mod tests {
             "PKCS#8 round-tripped EC key must match the original"
         );
     }
+
+    /// Ed25519 key built from exported components via `from_params` with
+    /// `pkey_params::PRIV_KEY` and `pkey_params::PUB_KEY` constants must
+    /// survive a PKCS#8 DER round-trip.
+    #[test]
+    fn ed25519_from_params_pkcs8_round_trip() {
+        use crate::pkey_params;
+
+        let orig = KeygenCtx::new(c"ED25519")
+            .expect("create ED25519 keygen ctx")
+            .generate()
+            .expect("generate ED25519 key");
+        let exported = orig.export().expect("export ED25519 key");
+
+        let priv_oct = exported
+            .get_octet_string(pkey_params::PRIV_KEY)
+            .expect("extract ED25519 priv key");
+        let pub_oct = exported
+            .get_octet_string(pkey_params::PUB_KEY)
+            .expect("extract ED25519 pub key");
+
+        let params = crate::params::ParamBuilder::new()
+            .expect("new ParamBuilder")
+            .push_octet_slice(pkey_params::PRIV_KEY, priv_oct)
+            .expect("push priv key")
+            .push_octet_slice(pkey_params::PUB_KEY, pub_oct)
+            .expect("push pub key")
+            .build()
+            .expect("build ED25519 params");
+
+        let rebuilt =
+            Pkey::<Private>::from_params(None, c"ED25519", &params).expect("from_params ED25519");
+
+        let pkcs8 = rebuilt.to_pkcs8_der().expect("PKCS#8 DER export ED25519");
+        assert!(!pkcs8.is_empty());
+
+        let reloaded = Pkey::<Private>::from_der(&pkcs8).expect("reload ED25519 from PKCS#8 DER");
+        assert!(
+            orig.public_eq(&reloaded),
+            "PKCS#8 round-tripped ED25519 key must match the original"
+        );
+    }
+
+    /// X25519 key built from exported components via `from_params` with
+    /// `pkey_params::PRIV_KEY` and `pkey_params::PUB_KEY` constants must
+    /// survive a PKCS#8 DER round-trip.
+    #[test]
+    fn x25519_from_params_pkcs8_round_trip() {
+        use crate::pkey_params;
+
+        let orig = KeygenCtx::new(c"X25519")
+            .expect("create X25519 keygen ctx")
+            .generate()
+            .expect("generate X25519 key");
+        let exported = orig.export().expect("export X25519 key");
+
+        let priv_oct = exported
+            .get_octet_string(pkey_params::PRIV_KEY)
+            .expect("extract X25519 priv key");
+        let pub_oct = exported
+            .get_octet_string(pkey_params::PUB_KEY)
+            .expect("extract X25519 pub key");
+
+        let params = crate::params::ParamBuilder::new()
+            .expect("new ParamBuilder")
+            .push_octet_slice(pkey_params::PRIV_KEY, priv_oct)
+            .expect("push priv key")
+            .push_octet_slice(pkey_params::PUB_KEY, pub_oct)
+            .expect("push pub key")
+            .build()
+            .expect("build X25519 params");
+
+        let rebuilt =
+            Pkey::<Private>::from_params(None, c"X25519", &params).expect("from_params X25519");
+
+        let pkcs8 = rebuilt.to_pkcs8_der().expect("PKCS#8 DER export X25519");
+        assert!(!pkcs8.is_empty());
+
+        let reloaded = Pkey::<Private>::from_der(&pkcs8).expect("reload X25519 from PKCS#8 DER");
+        assert!(
+            orig.public_eq(&reloaded),
+            "PKCS#8 round-tripped X25519 key must match the original"
+        );
+    }
+
+    /// DH key built from exported FFC domain parameters and key material
+    /// via `from_params` with `pkey_params::FFC_P`, `FFC_G`, `PUB_KEY`,
+    /// and `PRIV_KEY` constants must survive a PKCS#8 DER round-trip.
+    #[test]
+    fn dh_from_params_pkcs8_round_trip() {
+        use crate::pkey_params;
+
+        // Generate a DH key using the ffdhe2048 named group.
+        let mut kgen = KeygenCtx::new(c"DH").expect("create DH keygen ctx");
+        let gen_params = crate::params::ParamBuilder::new()
+            .expect("new ParamBuilder")
+            .push_utf8_string(pkey_params::GROUP_NAME, c"ffdhe2048")
+            .expect("push group name")
+            .build()
+            .expect("build DH gen params");
+        kgen.set_params(&gen_params).expect("set DH keygen params");
+        let orig = kgen.generate().expect("generate DH key");
+        let exported = orig.export().expect("export DH key");
+
+        // Extract the FFC domain parameters and key material.
+        let p = exported
+            .get_bn(pkey_params::FFC_P)
+            .expect("extract DH prime p");
+        let g = exported
+            .get_bn(pkey_params::FFC_G)
+            .expect("extract DH generator g");
+        let pub_bn = exported
+            .get_bn(pkey_params::PUB_KEY)
+            .expect("extract DH pub key");
+        let priv_bn = exported
+            .get_bn(pkey_params::PRIV_KEY)
+            .expect("extract DH priv key");
+
+        // Rebuild using the pkey_params constants.
+        let params = crate::params::ParamBuilder::new()
+            .expect("new ParamBuilder")
+            .push_bn(pkey_params::FFC_P, &p)
+            .expect("push FFC_P")
+            .push_bn(pkey_params::FFC_G, &g)
+            .expect("push FFC_G")
+            .push_bn(pkey_params::PUB_KEY, &pub_bn)
+            .expect("push pub key")
+            .push_bn(pkey_params::PRIV_KEY, &priv_bn)
+            .expect("push priv key")
+            .build()
+            .expect("build DH params");
+
+        let rebuilt = Pkey::<Private>::from_params(None, c"DH", &params).expect("from_params DH");
+
+        let pkcs8 = rebuilt.to_pkcs8_der().expect("PKCS#8 DER export DH");
+        assert!(!pkcs8.is_empty());
+
+        let reloaded = Pkey::<Private>::from_der(&pkcs8).expect("reload DH from PKCS#8 DER");
+        assert!(
+            orig.public_eq(&reloaded),
+            "PKCS#8 round-tripped DH key must match the original"
+        );
+    }
 }

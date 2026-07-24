@@ -249,13 +249,26 @@ There are no convenience methods like `generate_rsa()`. Use `KeygenCtx::new` dir
 ```rust
 /// Parameters for creating a Signer or Verifier.
 #[derive(Default)]
+#[non_exhaustive]
 pub struct SignInit<'a> {
     /// Digest algorithm, or None for EdDSA (Ed25519, Ed448).
     pub digest: Option<&'a DigestAlg>,
     /// Optional parameters (e.g. RSA PSS salt length).
     pub params: Option<&'a Params<'a>>,
 }
+
+impl<'a> SignInit<'a> {
+    /// Create a new SignInit with the given digest and optional parameters.
+    pub fn new(
+        digest: Option<&'a DigestAlg>,
+        params: Option<&'a Params<'a>>,
+    ) -> Self;
+}
 ```
+
+Because `SignInit` is `#[non_exhaustive]`, code outside the `native-ossl` crate
+cannot use struct-literal syntax (`SignInit { digest: ..., params: ... }`).
+Use `SignInit::new()` or `SignInit::default()` instead.
 
 ### `Signer`
 
@@ -275,6 +288,11 @@ impl Signer {
 
     /// One-shot sign over `data`. Required for Ed25519 / Ed448.
     pub fn sign_oneshot(&mut self, data: &[u8]) -> Result<Vec<u8>, ErrorStack>;
+
+    /// One-shot sign over `data` into a caller-provided buffer `sig`.
+    /// Returns the number of bytes written.  Use when the signature size is
+    /// known in advance (e.g. ML-DSA, Ed25519) to avoid allocation.
+    pub fn sign_into(&mut self, data: &[u8], sig: &mut [u8]) -> Result<usize, ErrorStack>;
 }
 ```
 
@@ -326,6 +344,12 @@ impl RawSigner {
 
     /// Apply parameters after init (e.g. RSA padding mode, PSS salt length).
     pub fn set_params(&mut self, params: &Params<'_>) -> Result<(), ErrorStack>;
+
+    /// Retrieve parameter values from this sign context.
+    pub fn get_params(&self, params: &mut Params<'_>) -> Result<(), ErrorStack>;
+
+    /// Return the security strength of the key operation in bits.
+    pub fn security_bits(&self) -> Result<u32, ErrorStack>;
 
     /// Query the signature output size for the given input length.
     /// Null-probe via EVP_PKEY_sign — does not consume the signing state.
@@ -416,12 +440,10 @@ pub struct MessageSigner { /* EVP_PKEY_CTX after sign_message_init */ }
 impl MessageSigner {
     /// Create and initialise a message-sign context.
     ///
-    /// alg is consumed by EVP_PKEY_sign_message_init; pass alg.clone() if
-    /// you need to keep the SigAlg alive.
     /// params sets algorithm-specific options (e.g. context string for Ed25519).
     pub fn new(
         key: &Pkey<Private>,
-        alg: &mut SigAlg,
+        alg: &SigAlg,
         params: Option<&Params<'_>>,
     ) -> Result<Self, ErrorStack>;
 
@@ -443,6 +465,13 @@ impl MessageSigner {
 
     /// One-shot: update + finish in a single call. Consuming.
     pub fn sign_oneshot(self, data: &[u8], sig: &mut [u8]) -> Result<usize, ErrorStack>;
+
+    /// One-shot sign over `data` using EVP_PKEY_sign.
+    ///
+    /// When `sig` is None the call is a cheap length query.
+    /// When `sig` is Some(buf) the signature is written.
+    /// The context is not consumed — may be reused across calls.
+    pub fn sign(&mut self, data: &[u8], sig: Option<&mut [u8]>) -> Result<usize, ErrorStack>;
 }
 ```
 
@@ -457,7 +486,7 @@ impl MessageVerifier {
     /// Accepts any key with public material.
     pub fn new<T: HasPublic>(
         key: &Pkey<T>,
-        alg: &mut SigAlg,
+        alg: &SigAlg,
         params: Option<&Params<'_>>,
     ) -> Result<Self, ErrorStack>;
 
@@ -480,6 +509,12 @@ impl MessageVerifier {
 
     /// One-shot: set signature, feed data, finalise. Consuming.
     pub fn verify_oneshot(self, data: &[u8], sig: &[u8]) -> Result<(), ErrorStack>;
+
+    /// One-shot verify `sig` over `data` using EVP_PKEY_verify.
+    ///
+    /// Returns Ok(true) if valid, Ok(false) if invalid.
+    /// The context is not consumed — may be reused across calls.
+    pub fn verify(&mut self, data: &[u8], sig: &[u8]) -> Result<bool, ErrorStack>;
 }
 ```
 
@@ -493,7 +528,7 @@ OpenSSL 3.5's built-in ML-DSA provider implements
   default provider.
 - `MessageSigner::finish()` will fail for ML-DSA with the default provider.
 - ML-DSA signing with the default provider must use `Signer` with
-  `SignInit { digest: None, .. }` (the `EVP_DigestSign` one-shot path).
+  `SignInit::new(None, None)` (the `EVP_DigestSign` one-shot path).
 
 `MessageSigner` / `MessageVerifier` work correctly for algorithms whose provider
 implements the full streaming path (e.g. Ed25519 with context strings in a
@@ -528,6 +563,9 @@ impl PkeyEncryptCtx {
     /// Create from a public key. params sets padding mode (e.g. OAEP).
     pub fn new(key: &Pkey<Public>, params: Option<&Params<'_>>) -> Result<Self, ErrorStack>;
 
+    /// Configure parameters (e.g. RSA padding mode).
+    pub fn set_params(&mut self, params: &Params<'_>) -> Result<(), ErrorStack>;
+
     /// Query ciphertext length for a given plaintext length.
     pub fn encrypt_len(&mut self, plaintext_len: usize) -> Result<usize, ErrorStack>;
 
@@ -540,6 +578,13 @@ pub struct PkeyDecryptCtx { /* EVP_PKEY_CTX in decrypt mode */ }
 
 impl PkeyDecryptCtx {
     pub fn new(key: &Pkey<Private>, params: Option<&Params<'_>>) -> Result<Self, ErrorStack>;
+
+    /// Configure parameters.
+    pub fn set_params(&mut self, params: &Params<'_>) -> Result<(), ErrorStack>;
+
+    /// Query the plaintext length for a given ciphertext length.
+    pub fn decrypt_len(&mut self, ciphertext_len: usize) -> Result<usize, ErrorStack>;
+
     pub fn decrypt(&mut self, ciphertext: &[u8], plaintext: &mut [u8])
         -> Result<usize, ErrorStack>;
 }
@@ -628,7 +673,7 @@ ctx.set_params(&curve_params)?;
 let key = ctx.generate()?;
 
 let sha256 = DigestAlg::fetch(c"SHA2-256", None)?;
-let init = SignInit { digest: Some(&sha256), params: None };
+let init = SignInit::new(Some(&sha256), None);
 
 let mut signer = Signer::new(&key, &init)?;
 signer.update(b"hello ")?;
@@ -696,10 +741,9 @@ use native_ossl::pkey::{KeygenCtx, SigAlg, MessageSigner, MessageVerifier};
 let key = KeygenCtx::new(c"ED25519")?.generate()?;
 let pub_key = native_ossl::pkey::Pkey::<native_ossl::pkey::Public>::from(key.clone());
 
-let mut alg = SigAlg::fetch(c"ED25519", None)?;
+let alg = SigAlg::fetch(c"ED25519", None)?;
 
-// Construction takes alg by &mut — pass alg.clone() if you need to reuse it.
-let mut signer = MessageSigner::new(&key, &mut alg, None)?;
+let mut signer = MessageSigner::new(&key, &alg, None)?;
 
 if signer.supports_streaming() {
     // Algorithm supports incremental update calls.
@@ -711,8 +755,8 @@ if signer.supports_streaming() {
     sig.truncate(n);
 
     // Verify using the streaming path.
-    let mut alg2 = SigAlg::fetch(c"ED25519", None)?;
-    let mut verifier = MessageVerifier::new(&pub_key, &mut alg2, None)?;
+    let alg2 = SigAlg::fetch(c"ED25519", None)?;
+    let mut verifier = MessageVerifier::new(&pub_key, &alg2, None)?;
     verifier.set_signature(&sig)?;
     verifier.update(b"chunk one")?;
     verifier.update(b"chunk two")?;
@@ -725,8 +769,8 @@ if signer.supports_streaming() {
     let n = signer.sign_oneshot(data, &mut sig)?;  // consuming
     sig.truncate(n);
 
-    let mut alg2 = SigAlg::fetch(c"ED25519", None)?;
-    let verifier = MessageVerifier::new(&pub_key, &mut alg2, None)?;
+    let alg2 = SigAlg::fetch(c"ED25519", None)?;
+    let verifier = MessageVerifier::new(&pub_key, &alg2, None)?;
     verifier.verify_oneshot(data, &sig)?;  // consuming
 }
 ```
@@ -799,6 +843,66 @@ let pub_recovered = Pkey::<Public>::from(recovered);
 assert!(pub_original.public_eq(&pub_recovered));
 ```
 
+### Key Import with Builders
+
+For key import from raw components, prefer the `pkey_builder` module over
+manually constructing `ParamBuilder` arrays.  The builders enforce correct
+parameter names and value types at compile time:
+
+```rust
+use native_ossl::pkey_builder::{
+    RsaPrivKeyBuilder, RsaPubKeyBuilder,
+    EcPrivKeyBuilder, EcPubKeyBuilder,
+    DhPrivKeyBuilder, DhPubKeyBuilder,
+    RawKeyBuilder,
+};
+
+// RSA CRT private key (all fields are big-endian BIGNUM bytes)
+let rsa_key = RsaPrivKeyBuilder::new()
+    .n(&n_bytes).e(&e_bytes).d(&d_bytes)
+    .factor1(&p_bytes).factor2(&q_bytes)
+    .exponent1(&dp_bytes).exponent2(&dq_bytes)
+    .coefficient1(&qi_bytes)
+    .build()?;
+
+// RSA public key (modulus + exponent only)
+let rsa_pub = RsaPubKeyBuilder::new()
+    .n(&n_bytes).e(&e_bytes)
+    .build()?;
+
+// EC P-256 private key
+let ec_key = EcPrivKeyBuilder::new()
+    .group(c"P-256")
+    .priv_key(&scalar_bytes)
+    .pub_key(&point_bytes)
+    .build()?;
+
+// EC P-256 public key
+let ec_pub = EcPubKeyBuilder::new()
+    .group(c"P-256")
+    .pub_key(&point_bytes)
+    .build()?;
+
+// DH private key from FFC domain parameters
+let dh_key = DhPrivKeyBuilder::new()
+    .p(&p_bytes).g(&g_bytes)
+    .pub_key(&pub_bytes).priv_key(&priv_bytes)
+    .build()?;
+
+// Ed25519 (or X25519, ML-DSA, ML-KEM, SLH-DSA, etc.)
+let ed_key = RawKeyBuilder::ed25519()
+    .priv_key(&seed).pub_key(&pub_bytes)
+    .build_private()?;
+
+// Public-only raw key
+let ed_pub = RawKeyBuilder::ed25519()
+    .pub_key(&pub_bytes)
+    .build_public()?;
+```
+
+All builders accept an optional `.lib_ctx(&ctx)` call to bind key creation
+to a specific `LibCtx` (e.g. for FIPS isolation).
+
 ### Targeted Parameter Query with `get_params`
 
 Fetch only the RSA public exponent without exporting the full key:
@@ -868,6 +972,9 @@ assert_eq!(shared, result.shared_secret);
   no lifetime parameter — the key is cloned at `new()` via `EVP_PKEY_up_ref`.
 - **`Verifier::verify` returns `Result<bool>`** — `Ok(false)` means the signature was
   well-formed but incorrect; `Err` means a fatal operational error.
+- **`SignInit` is `#[non_exhaustive]`** — use `SignInit::new(digest, params)` or
+  `SignInit::default()` to construct it.  Struct-literal syntax is only available
+  inside the `native-ossl` crate.
 - **`RawVerifier::verify` returns `Result<()>`** — `Err` covers both invalid signatures
   and operational errors, matching the `EVP_PKEY_verify` API convention.
 - **`from_der` uses `MemBioBuf`** — reads directly from the caller's slice without
@@ -906,9 +1013,11 @@ assert_eq!(shared, result.shared_secret);
   across multiple `sign` calls on the same instance.
 - **`MessageSigner`/`MessageVerifier` are consuming** — `finish` and `sign_oneshot`
   take `self` by value; the context is freed at the end of the call.
-- **`SigAlg` taken by `&mut`** — `EVP_PKEY_sign_message_init` modifies the algorithm
-  object internally. Pass `alg.clone()` if you need the `SigAlg` to remain usable
-  after constructing a `MessageSigner` or `MessageVerifier`.
+  The non-consuming `sign(&mut self, ...)` and `verify(&mut self, ...)` methods
+  are also available for algorithms like ML-DSA that support reusable contexts.
+- **`SigAlg` taken by `&`** — `MessageSigner::new` and `MessageVerifier::new`
+  borrow the `SigAlg` immutably. The algorithm descriptor is not modified by
+  the init call; the same `SigAlg` may be reused across multiple contexts.
 - **ML-DSA streaming caveat** — OpenSSL 3.5's built-in ML-DSA provider does not
   implement `OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_FINAL`. Use `Signer` for ML-DSA signing
   with the default provider.

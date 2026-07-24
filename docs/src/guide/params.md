@@ -92,7 +92,42 @@ let params = ParamBuilder::new()?
 ```
 
 Available submodules: `rsa`, `ec`, `dh`, `curve25519`, `ml_dsa`, `ml_kem`,
-`slh_dsa`, `keygen`, `sig`.
+`slh_dsa`, `keygen`, `sig`, `raw_key`, `op` (alias for `sig`).
+
+## Key Import Builders (`pkey_builder`)
+
+For key import, the `pkey_builder` module provides per-algorithm builders that
+completely eliminate parameter-name errors:
+
+```rust
+use native_ossl::pkey_builder::{
+    RsaPrivKeyBuilder, EcPrivKeyBuilder, DhPrivKeyBuilder, RawKeyBuilder,
+};
+
+let key = RsaPrivKeyBuilder::new()
+    .n(&n).e(&e).d(&d)
+    .factor1(&p).factor2(&q)
+    .build()?;
+
+let key = EcPrivKeyBuilder::new()
+    .group(c"P-256")
+    .priv_key(&scalar).pub_key(&point)
+    .build()?;
+
+let key = DhPrivKeyBuilder::new()
+    .p(&p).g(&g)
+    .pub_key(&pub_bn).priv_key(&priv_bn)
+    .build()?;
+
+let key = RawKeyBuilder::ed25519()
+    .priv_key(priv_oct).pub_key(pub_oct)
+    .build_private()?;
+```
+
+Public-key variants (`RsaPubKeyBuilder`, `EcPubKeyBuilder`, `DhPubKeyBuilder`,
+`RawKeyBuilder::build_public()`) are also available.
+
+See [Asymmetric Keys](pkey.md) for more examples.
 
 ## `Params<'a>`
 

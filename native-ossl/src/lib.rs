@@ -16,5 +16,6 @@ pub mod pkey;
 pub mod pkey_params;
 pub mod rand;
 pub mod ssl;
+pub mod typed_params;
 pub mod util;
 pub mod x509;

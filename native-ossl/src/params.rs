@@ -27,6 +27,140 @@ use std::ffi::CStr;
 use std::marker::PhantomData;
 use std::ptr;
 
+// ── Typed parameter markers ─────────────────────────────────────────────────
+
+mod typed_sealed {
+    pub trait Sealed {}
+}
+
+/// Trait for typed parameter markers that enforce compile-time correctness.
+///
+/// Each implementor pairs an OpenSSL parameter name with its expected Rust
+/// value type.  Use with [`ParamBuilder::set`] instead of the raw `push_*`
+/// methods to get compile-time type checking.
+///
+/// This trait is sealed — it cannot be implemented outside this crate.
+pub trait TypedParam: typed_sealed::Sealed + Copy {
+    /// The Rust type of the value this parameter expects.
+    type Value: ?Sized;
+
+    /// Push this parameter into `builder`.  Called by [`ParamBuilder::set`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the underlying `push_*` call fails.
+    fn push_into<'a>(
+        self,
+        builder: ParamBuilder<'a>,
+        value: &Self::Value,
+    ) -> Result<ParamBuilder<'a>, ErrorStack>;
+}
+
+macro_rules! typed_param {
+    (
+        $(#[$meta:meta])*
+        $name:ident, $value_ty:ty, $push_method:ident
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub struct $name(pub(crate) &'static CStr);
+
+        impl $name {
+            /// Return the underlying OpenSSL parameter name.
+            #[must_use]
+            pub fn name(self) -> &'static CStr {
+                self.0
+            }
+        }
+
+        impl typed_sealed::Sealed for $name {}
+        impl TypedParam for $name {
+            type Value = $value_ty;
+
+            fn push_into<'a>(
+                self,
+                builder: ParamBuilder<'a>,
+                value: &$value_ty,
+            ) -> Result<ParamBuilder<'a>, ErrorStack> {
+                builder.$push_method(self.0, value)
+            }
+        }
+    };
+}
+
+typed_param!(
+    /// Marker for a BIGNUM parameter (big-endian byte slice).
+    BnParam, [u8], push_bn
+);
+
+typed_param!(
+    /// Marker for an octet-string parameter (copied byte slice).
+    OctetParam, [u8], push_octet_slice
+);
+
+typed_param!(
+    /// Marker for a UTF-8 string parameter.
+    Utf8Param, CStr, push_utf8_string
+);
+
+macro_rules! typed_param_scalar {
+    (
+        $(#[$meta:meta])*
+        $name:ident, $scalar:ty, $push_method:ident
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub struct $name(pub(crate) &'static CStr);
+
+        impl $name {
+            /// Return the underlying OpenSSL parameter name.
+            #[must_use]
+            pub fn name(self) -> &'static CStr {
+                self.0
+            }
+        }
+
+        impl typed_sealed::Sealed for $name {}
+        impl TypedParam for $name {
+            type Value = $scalar;
+
+            fn push_into<'a>(
+                self,
+                builder: ParamBuilder<'a>,
+                value: &$scalar,
+            ) -> Result<ParamBuilder<'a>, ErrorStack> {
+                builder.$push_method(self.0, *value)
+            }
+        }
+    };
+}
+
+typed_param_scalar!(
+    /// Marker for an `i32` parameter.
+    IntParam, i32, push_int
+);
+
+typed_param_scalar!(
+    /// Marker for a `u32` parameter.
+    UintParam, u32, push_uint
+);
+
+typed_param_scalar!(
+    /// Marker for a `u64` parameter.
+    ///
+    /// Reserved for future typed constants (e.g. scrypt cost factors).
+    #[allow(dead_code)]
+    Uint64Param, u64, push_uint64
+);
+
+typed_param_scalar!(
+    /// Marker for a `usize` parameter.
+    ///
+    /// Reserved for future typed constants.
+    #[allow(dead_code)]
+    SizeParam, usize, push_size
+);
+
 // ── Params — the built array ──────────────────────────────────────────────────
 
 /// An owned, finalized `OSSL_PARAM` array.
@@ -105,6 +239,26 @@ impl<'a> ParamBuilder<'a> {
             bns: Vec::new(),
             _lifetime: PhantomData,
         })
+    }
+
+    /// Push a typed parameter, dispatching to the correct `push_*` method
+    /// at compile time.
+    ///
+    /// ```ignore
+    /// use native_ossl::params::ParamBuilder;
+    /// use native_ossl::typed_params::rsa;
+    ///
+    /// let params = ParamBuilder::new()?
+    ///     .set(rsa::N, &n_bytes)?      // BnParam → push_bn
+    ///     .set(rsa::E, &e_bytes)?      // BnParam → push_bn
+    ///     .build()?;
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the underlying push fails.
+    pub fn set<P: TypedParam>(self, param: P, value: &P::Value) -> Result<Self, ErrorStack> {
+        param.push_into(self, value)
     }
 
     /// Push a signed integer parameter.
@@ -354,8 +508,11 @@ impl Bn {
             return Vec::new();
         }
         let mut out = vec![0u8; nbytes];
-        // BN_bn2bin writes exactly nbytes; returns nbytes on success.
-        unsafe { sys::BN_bn2bin(self.0, out.as_mut_ptr()) };
+        let written = unsafe { sys::BN_bn2bin(self.0, out.as_mut_ptr()) };
+        debug_assert!(
+            usize::try_from(written).is_ok_and(|w| w == nbytes),
+            "BN_bn2bin wrote {written} bytes, expected {nbytes}"
+        );
         out
     }
 }
@@ -638,14 +795,7 @@ mod tests {
             .build()
             .unwrap();
 
-        // Locate the specific OSSL_PARAM element by name, then get its value.
-        let elem = unsafe { sys::OSSL_PARAM_locate(params.as_ptr().cast_mut(), c"mykey".as_ptr()) };
-        assert!(!elem.is_null(), "OSSL_PARAM_locate failed");
-
-        let mut out: i32 = 0;
-        let rc = unsafe { sys::OSSL_PARAM_get_int(elem, std::ptr::addr_of_mut!(out)) };
-        assert_eq!(rc, 1, "OSSL_PARAM_get_int failed");
-        assert_eq!(out, 42);
+        assert_eq!(params.get_int(c"mykey").unwrap(), 42);
     }
 
     #[test]
@@ -658,22 +808,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let elem = unsafe { sys::OSSL_PARAM_locate(params.as_ptr().cast_mut(), c"blob".as_ptr()) };
-        assert!(!elem.is_null());
-
-        let mut p: *const std::os::raw::c_void = ptr::null();
-        let mut len: usize = 0;
-        let rc = unsafe {
-            sys::OSSL_PARAM_get_octet_string_ptr(
-                elem,
-                std::ptr::addr_of_mut!(p),
-                std::ptr::addr_of_mut!(len),
-            )
-        };
-        assert_eq!(rc, 1, "OSSL_PARAM_get_octet_string_ptr failed");
-        assert_eq!(len, data.len());
-        let got = unsafe { std::slice::from_raw_parts(p.cast::<u8>(), len) };
-        assert_eq!(got, data);
+        assert_eq!(params.get_octet_string(c"blob").unwrap(), data);
     }
 
     // push_octet_ptr is verified through KDF integration tests (Phase 6),
@@ -749,13 +884,6 @@ mod tests {
             .build()
             .unwrap();
 
-        let elem = unsafe { sys::OSSL_PARAM_locate(params.as_ptr().cast_mut(), c"alg".as_ptr()) };
-        assert!(!elem.is_null());
-
-        let mut out: *const std::os::raw::c_char = ptr::null();
-        let rc = unsafe { sys::OSSL_PARAM_get_utf8_string_ptr(elem, std::ptr::addr_of_mut!(out)) };
-        assert_eq!(rc, 1, "OSSL_PARAM_get_utf8_string_ptr failed");
-        let got = unsafe { CStr::from_ptr(out) };
-        assert_eq!(got.to_bytes(), b"SHA-256");
+        assert_eq!(params.get_utf8_string(c"alg").unwrap(), c"SHA-256");
     }
 }

@@ -5,7 +5,7 @@
 //! HKDF-Expand to fill a caller-supplied buffer with output keying material.
 //! PRK bytes are stored in [`native_ossl::util::SecretBuf`] and erased on drop.
 
-use crate::error::Unspecified;
+use crate::error::{log_and_unspecified, Unspecified};
 use native_ossl::digest::DigestAlg;
 use native_ossl::kdf::{HkdfBuilder, HkdfMode};
 use native_ossl::util::SecretBuf;
@@ -144,7 +144,8 @@ impl<L: KeyType> Okm<'_, L> {
         if out.len() != self.len.len() {
             return Err(Unspecified);
         }
-        let digest_alg = DigestAlg::fetch(self.prk.alg.0.name, None).map_err(|_| Unspecified)?;
+        let digest_alg =
+            DigestAlg::fetch(self.prk.alg.0.name, None).map_err(log_and_unspecified)?;
 
         // Concatenate info slices.
         let info_concat: Vec<u8> = self.info.iter().flat_map(|s| s.iter().copied()).collect();
@@ -154,6 +155,6 @@ impl<L: KeyType> Okm<'_, L> {
             .key(self.prk.prk.as_ref())
             .info(&info_concat)
             .derive(out)
-            .map_err(|_| Unspecified)
+            .map_err(log_and_unspecified)
     }
 }

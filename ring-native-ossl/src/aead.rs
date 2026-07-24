@@ -5,7 +5,7 @@
 //! drop.  The nonce is always 12 bytes; the authentication tag is always 16
 //! bytes for all supported algorithms.
 
-use crate::error::Unspecified;
+use crate::error::{log_and_unspecified, Unspecified};
 use native_ossl::cipher::{AeadDecryptCtx, AeadEncryptCtx, CipherAlg};
 use native_ossl::util::SecretBuf;
 use std::ffi::CStr;
@@ -163,25 +163,26 @@ impl LessSafeKey {
         aad: &Aad<A>,
         in_out: &mut Vec<u8>,
     ) -> Result<(), Unspecified> {
-        let cipher_alg = CipherAlg::fetch(self.alg.cipher_name, None).map_err(|_| Unspecified)?;
+        let cipher_alg =
+            CipherAlg::fetch(self.alg.cipher_name, None).map_err(log_and_unspecified)?;
         let mut enc = AeadEncryptCtx::new(&cipher_alg, self.key.as_ref(), &nonce.0, None)
-            .map_err(|_| Unspecified)?;
-        enc.set_aad(aad.0.as_ref()).map_err(|_| Unspecified)?;
+            .map_err(log_and_unspecified)?;
+        enc.set_aad(aad.0.as_ref()).map_err(log_and_unspecified)?;
 
         let plaintext_len = in_out.len();
         // encrypt in a temporary buffer, then write back
         let mut ciphertext = vec![0u8; plaintext_len + 32];
         let n = enc
             .update(in_out, &mut ciphertext)
-            .map_err(|_| Unspecified)?;
+            .map_err(log_and_unspecified)?;
         let n2 = enc
             .finalize(&mut ciphertext[n..])
-            .map_err(|_| Unspecified)?;
+            .map_err(log_and_unspecified)?;
         let ct_len = n + n2;
 
         let mut tag = [0u8; 16];
         enc.tag(&mut tag[..self.alg.tag_len])
-            .map_err(|_| Unspecified)?;
+            .map_err(log_and_unspecified)?;
 
         in_out.clear();
         in_out.extend_from_slice(&ciphertext[..ct_len]);
@@ -210,17 +211,20 @@ impl LessSafeKey {
         let (ciphertext, tag) = in_out.split_at_mut(ciphertext_len);
         let tag = &*tag; // shared borrow
 
-        let cipher_alg = CipherAlg::fetch(self.alg.cipher_name, None).map_err(|_| Unspecified)?;
+        let cipher_alg =
+            CipherAlg::fetch(self.alg.cipher_name, None).map_err(log_and_unspecified)?;
         let mut dec = AeadDecryptCtx::new(&cipher_alg, self.key.as_ref(), &nonce.0, None)
-            .map_err(|_| Unspecified)?;
-        dec.set_aad(aad.0.as_ref()).map_err(|_| Unspecified)?;
-        dec.set_tag(tag).map_err(|_| Unspecified)?;
+            .map_err(log_and_unspecified)?;
+        dec.set_aad(aad.0.as_ref()).map_err(log_and_unspecified)?;
+        dec.set_tag(tag).map_err(log_and_unspecified)?;
 
         let mut plaintext = vec![0u8; ciphertext_len + 32];
         let n = dec
             .update(ciphertext, &mut plaintext)
-            .map_err(|_| Unspecified)?;
-        let n2 = dec.finalize(&mut plaintext[n..]).map_err(|_| Unspecified)?;
+            .map_err(log_and_unspecified)?;
+        let n2 = dec
+            .finalize(&mut plaintext[n..])
+            .map_err(log_and_unspecified)?;
         let pt_len = n + n2;
 
         in_out[..pt_len].copy_from_slice(&plaintext[..pt_len]);

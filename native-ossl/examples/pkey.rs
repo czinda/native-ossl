@@ -61,7 +61,7 @@ fn ecdh_derive() -> Result<(), Box<dyn std::error::Error>> {
     // Generate two P-256 key pairs.
     let mut kgen = KeygenCtx::new(c"EC")?;
     let params = native_ossl::params::ParamBuilder::new()?
-        .push_utf8_string(c"group", c"P-256")?
+        .set(native_ossl::typed_params::ec::GROUP, c"P-256")?
         .build()?;
     kgen.set_params(&params)?;
 
@@ -100,7 +100,7 @@ fn rsa_oaep() -> Result<(), Box<dyn std::error::Error>> {
     // Generate a 2048-bit RSA key pair.
     let mut kgen = KeygenCtx::new(c"RSA")?;
     let params = native_ossl::params::ParamBuilder::new()?
-        .push_uint(c"bits", 2048)?
+        .set(native_ossl::typed_params::keygen::BITS, &2048)?
         .build()?;
     kgen.set_params(&params)?;
     let priv_key = kgen.generate()?;
@@ -110,8 +110,8 @@ fn rsa_oaep() -> Result<(), Box<dyn std::error::Error>> {
 
     // Configure OAEP padding.
     let oaep_params = native_ossl::params::ParamBuilder::new()?
-        .push_utf8_string(c"pad-mode", c"oaep")?
-        .push_utf8_string(c"digest", c"SHA2-256")?
+        .set(native_ossl::typed_params::sig::PAD_MODE, c"oaep")?
+        .set(native_ossl::typed_params::sig::DIGEST, c"SHA2-256")?
         .build()?;
 
     // Encrypt with the public key.

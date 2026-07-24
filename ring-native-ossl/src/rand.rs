@@ -42,6 +42,9 @@ impl sealed::SecureRandom for SystemRandom {}
 
 impl SecureRandom for SystemRandom {
     fn fill(&self, dest: &mut [u8]) -> Result<(), Unspecified> {
-        Rand::fill(dest).map_err(|_| Unspecified)
+        Rand::fill(dest).map_err(|e| {
+            log::debug!("RAND_bytes failed: {e}");
+            Unspecified
+        })
     }
 }

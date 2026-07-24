@@ -265,6 +265,7 @@ dependencies = [
 name = "ring-native-ossl"
 version = "0.1.13"
 dependencies = [
+ "log",
  "native-ossl",
 ]
 

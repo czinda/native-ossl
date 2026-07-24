@@ -140,7 +140,7 @@ impl EcdsaKeyPair {
 
         let mut ctx = KeygenCtx::new(c"EC").map_err(|_| Unspecified)?;
         let params = ParamBuilder::new()
-            .and_then(|b| b.push_utf8_string(c"group", curve))
+            .and_then(|b| b.set(native_ossl::typed_params::ec::GROUP, curve))
             .and_then(ParamBuilder::build)
             .map_err(|_| Unspecified)?;
         ctx.set_params(&params).map_err(|_| Unspecified)?;
@@ -390,7 +390,7 @@ fn verify_digest(
 
     let params = if rsa_pss {
         let p = ParamBuilder::new()
-            .and_then(|b| b.push_utf8_string(c"pad-mode", c"pss"))
+            .and_then(|b| b.set(native_ossl::typed_params::sig::PAD_MODE, c"pss"))
             .and_then(ParamBuilder::build)
             .map_err(|_| Unspecified)?;
         Some(p)

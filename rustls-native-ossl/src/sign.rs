@@ -245,8 +245,8 @@ fn rsa_pss_params(
     Error,
 > {
     let params = native_ossl::params::ParamBuilder::new()
-        .and_then(|b| b.push_utf8_string(c"pad-mode", c"pss"))
-        .and_then(|b| b.push_int(c"saltlen", -1)) // -1 = PSS_SALTLEN_DIGEST
+        .and_then(|b| b.set(native_ossl::typed_params::sig::PAD_MODE, c"pss"))
+        .and_then(|b| b.set(native_ossl::typed_params::sig::SALTLEN, &-1)) // PSS_SALTLEN_DIGEST
         .and_then(native_ossl::params::ParamBuilder::build)
         .map_err(|e| Error::General(format!("RSA-PSS params: {e}")))?;
     Ok((Some(digest), Some(params)))
@@ -262,7 +262,7 @@ fn rsa_pkcs1_params(
     Error,
 > {
     let params = native_ossl::params::ParamBuilder::new()
-        .and_then(|b| b.push_utf8_string(c"pad-mode", c"pkcs1"))
+        .and_then(|b| b.set(native_ossl::typed_params::sig::PAD_MODE, c"pkcs1"))
         .and_then(native_ossl::params::ParamBuilder::build)
         .map_err(|e| Error::General(format!("RSA-PKCS1 params: {e}")))?;
     Ok((Some(digest), Some(params)))

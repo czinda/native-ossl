@@ -17,6 +17,16 @@ impl std::fmt::Display for Unspecified {
 
 impl std::error::Error for Unspecified {}
 
+/// Log an OpenSSL error at `debug` level and return [`Unspecified`].
+///
+/// Ring's API intentionally hides error details from callers, but the
+/// underlying OpenSSL diagnostics are invaluable for debugging.  This helper
+/// preserves them in the `log` output before converting to the opaque type.
+pub(crate) fn log_and_unspecified(e: impl std::fmt::Display) -> Unspecified {
+    log::debug!("OpenSSL operation failed: {e}");
+    Unspecified
+}
+
 /// An error indicating that a key was rejected.
 #[derive(Debug)]
 pub struct KeyRejected(&'static str);

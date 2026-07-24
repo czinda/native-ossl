@@ -264,8 +264,8 @@ impl SignatureVerificationAlgorithm for OsslVerifyAlg {
         let padding_params = match self.padding {
             OsslPadding::Pss => Some(
                 native_ossl::params::ParamBuilder::new()
-                    .and_then(|b| b.push_utf8_string(c"pad-mode", c"pss"))
-                    .and_then(|b| b.push_int(c"saltlen", -1))
+                    .and_then(|b| b.set(native_ossl::typed_params::sig::PAD_MODE, c"pss"))
+                    .and_then(|b| b.set(native_ossl::typed_params::sig::SALTLEN, &-1))
                     .and_then(native_ossl::params::ParamBuilder::build)
                     .map_err(|e| {
                         log::debug!("verify: PSS params: {e}");
@@ -274,7 +274,7 @@ impl SignatureVerificationAlgorithm for OsslVerifyAlg {
             ),
             OsslPadding::Pkcs1 => Some(
                 native_ossl::params::ParamBuilder::new()
-                    .and_then(|b| b.push_utf8_string(c"pad-mode", c"pkcs1"))
+                    .and_then(|b| b.set(native_ossl::typed_params::sig::PAD_MODE, c"pkcs1"))
                     .and_then(native_ossl::params::ParamBuilder::build)
                     .map_err(|e| {
                         log::debug!("verify: PKCS1 params: {e}");

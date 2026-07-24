@@ -8,6 +8,7 @@ repository  = "https://codeberg.org/abbra/native-ossl"
 
 [dependencies]
 native-ossl.workspace = true
+log.workspace          = true
 
 [lints]
 workspace = true

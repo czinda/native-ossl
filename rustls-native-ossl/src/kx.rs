@@ -93,7 +93,7 @@ impl OsslKxGroup {
 
         if let Some(group_name) = self.group_param {
             let params = ParamBuilder::new()
-                .and_then(|b| b.push_utf8_string(c"group", group_name))
+                .and_then(|b| b.set(native_ossl::typed_params::ec::GROUP, group_name))
                 .and_then(ParamBuilder::build)
                 .map_err(|e| Error::General(format!("KeygenCtx params: {e}")))?;
             ctx.set_params(&params)

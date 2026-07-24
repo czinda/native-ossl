@@ -6,7 +6,7 @@
 //! (first byte `0x04`); compressed points are rejected before any OpenSSL
 //! operation is attempted.
 
-use crate::error::Unspecified;
+use crate::error::{log_and_unspecified, Unspecified};
 use native_ossl::params::ParamBuilder;
 use native_ossl::pkey::{DeriveCtx, KeygenCtx, Pkey, Private, Public};
 use std::ffi::CStr;
@@ -64,19 +64,19 @@ impl EphemeralPrivateKey {
         alg: &'static Algorithm,
         _rng: &dyn crate::rand::SecureRandom,
     ) -> Result<Self, Unspecified> {
-        let mut ctx = KeygenCtx::new(alg.keygen_name).map_err(|_| Unspecified)?;
+        let mut ctx = KeygenCtx::new(alg.keygen_name).map_err(log_and_unspecified)?;
 
         if let Some(group_name) = alg.group_param {
             let params = ParamBuilder::new()
-                .and_then(|b| b.push_utf8_string(c"group", group_name))
+                .and_then(|b| b.set(native_ossl::typed_params::ec::GROUP, group_name))
                 .and_then(ParamBuilder::build)
-                .map_err(|_| Unspecified)?;
-            ctx.set_params(&params).map_err(|_| Unspecified)?;
+                .map_err(log_and_unspecified)?;
+            ctx.set_params(&params).map_err(log_and_unspecified)?;
         }
 
-        let priv_key = ctx.generate().map_err(|_| Unspecified)?;
+        let priv_key = ctx.generate().map_err(log_and_unspecified)?;
 
-        let spki = priv_key.public_key_to_der().map_err(|_| Unspecified)?;
+        let spki = priv_key.public_key_to_der().map_err(log_and_unspecified)?;
         let raw_pub = spki
             .get(alg.spki_header.len()..)
             .ok_or(Unspecified)?
@@ -217,13 +217,21 @@ where
     let mut spki = alg.spki_header.to_vec();
     spki.extend_from_slice(peer_bytes);
 
-    let peer_key = Pkey::<Public>::from_der(&spki).map_err(|_| ())?;
+    let peer_key = Pkey::<Public>::from_der(&spki)
+        .map_err(|e| log::debug!("ECDH peer key decode failed: {e}"))?;
 
-    let mut derive = DeriveCtx::new(priv_key).map_err(|_| ())?;
-    derive.set_peer(&peer_key).map_err(|_| ())?;
+    let mut derive =
+        DeriveCtx::new(priv_key).map_err(|e| log::debug!("ECDH derive init failed: {e}"))?;
+    derive
+        .set_peer(&peer_key)
+        .map_err(|e| log::debug!("ECDH set_peer failed: {e}"))?;
 
-    let len = derive.derive_len().map_err(|_| ())?;
+    let len = derive
+        .derive_len()
+        .map_err(|e| log::debug!("ECDH derive_len failed: {e}"))?;
     let mut secret = vec![0u8; len];
-    derive.derive(&mut secret).map_err(|_| ())?;
+    derive
+        .derive(&mut secret)
+        .map_err(|e| log::debug!("ECDH derive failed: {e}"))?;
     Ok(secret)
 }

@@ -23,12 +23,18 @@ native-ossl/                   ← workspace root
 │       ├── cipher.rs          ← CipherAlg, CipherCtx<Dir>, AeadEncryptCtx, AeadDecryptCtx
 │       ├── mac.rs             ← MacAlg, MacCtx, HmacCtx, CmacCtx
 │       ├── fips.rs            ← fips::is_running
-│       ├── pkey.rs            ← Pkey<T>, SignInit, Signer, Verifier,
-│       │                           RawSigner, RawVerifier,
-│       │                           SigAlg, MessageSigner, MessageVerifier,
-│       │                           DeriveCtx, KeygenCtx,
-│       │                           PkeyEncryptCtx, PkeyDecryptCtx,
-│       │                           EncapCtx, DecapCtx
+│       ├── pkey/              ← Pkey<T>, SignInit, KeygenCtx
+│       │   ├── mod.rs              key container, loading, keygen
+│       │   ├── sign.rs             Signer, Verifier (DigestSign)
+│       │   ├── raw_sign.rs         RawSigner, RawVerifier (EVP_PKEY_sign)
+│       │   ├── derive.rs           DeriveCtx (ECDH / DH)
+│       │   ├── encrypt.rs          PkeyEncryptCtx, PkeyDecryptCtx
+│       │   ├── kem.rs              EncapCtx, DecapCtx (ML-KEM)
+│       │   └── message_sign.rs     SigAlg, MessageSigner, MessageVerifier
+│       ├── pkey_builder.rs   ← RsaPrivKeyBuilder, EcPrivKeyBuilder,
+│       │                         RawKeyBuilder, DhPrivKeyBuilder, etc.
+│       ├── pkey_params.rs    ← untyped &CStr parameter-name constants
+│       ├── typed_params.rs   ← typed parameter markers (rsa::, ec::, sig::, …)
 │       ├── kdf.rs             ← KdfAlg, KdfCtx, HkdfBuilder, Pbkdf2Builder, ScryptBuilder,
 │       │                           SshkdfBuilder, KbkdfBuilder
 │       ├── rand.rs            ← Rand, RandAlg, RandCtx, RandState
@@ -61,6 +67,9 @@ native-ossl
   ├── rand        → error, params, lib_ctx
   ├── fips        → lib_ctx
   ├── pkey        → error, params, bio, lib_ctx, digest (for Signer/Verifier)
+  ├── pkey_params → (no deps within crate; bare &CStr constants)
+  ├── typed_params → params (typed marker types)
+  ├── pkey_builder → error, params, pkey, typed_params, lib_ctx
   ├── kdf         → error, params, digest
   ├── x509        → error, params, bio, pkey, lib_ctx
   ├── pkcs12      → error, bio, pkey, x509

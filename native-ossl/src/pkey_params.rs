@@ -8,21 +8,32 @@
 //! The `EVP_PKEY_*` / `NID_*` integer constants are useful for matching
 //! against the return value of `EVP_PKEY_get_id()` (legacy key type ID).
 //!
+//! # Prefer `typed_params` for new code
+//!
+//! The [`typed_params`](crate::typed_params) module provides algorithm-scoped
+//! typed constants that enforce correct value types at compile time.  For key
+//! import, the [`pkey_builder`](crate::pkey_builder) module provides
+//! per-algorithm builders that eliminate parameter-name errors entirely.
+//!
+//! The untyped `&CStr` constants in this module remain available for advanced
+//! use and backward compatibility.
+//!
 //! # Example
 //!
 //! ```ignore
 //! use native_ossl::params::ParamBuilder;
-//! use native_ossl::pkey_params;
+//! use native_ossl::typed_params::rsa;
 //!
+//! // Typed constants enforce correct value types at compile time:
 //! let params = ParamBuilder::new()?
-//!     .push_bn(pkey_params::RSA_N, &n_bytes)?
-//!     .push_bn(pkey_params::RSA_E, &e_bytes)?
-//!     .push_bn(pkey_params::RSA_D, &d_bytes)?
-//!     .push_bn(pkey_params::RSA_FACTOR1, &p_bytes)?
-//!     .push_bn(pkey_params::RSA_FACTOR2, &q_bytes)?
-//!     .push_bn(pkey_params::RSA_EXPONENT1, &dp_bytes)?
-//!     .push_bn(pkey_params::RSA_EXPONENT2, &dq_bytes)?
-//!     .push_bn(pkey_params::RSA_COEFFICIENT1, &qi_bytes)?
+//!     .set(rsa::N, &n_bytes)?       // BnParam → push_bn
+//!     .set(rsa::E, &e_bytes)?
+//!     .set(rsa::D, &d_bytes)?
+//!     .set(rsa::FACTOR1, &p_bytes)?
+//!     .set(rsa::FACTOR2, &q_bytes)?
+//!     .set(rsa::EXPONENT1, &dp_bytes)?
+//!     .set(rsa::EXPONENT2, &dq_bytes)?
+//!     .set(rsa::COEFFICIENT1, &qi_bytes)?
 //!     .build()?;
 //! ```
 

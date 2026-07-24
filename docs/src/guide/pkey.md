@@ -580,11 +580,12 @@ impl DecapCtx {
 ```rust
 use native_ossl::pkey::{KeygenCtx, Pkey, Private};
 use native_ossl::params::ParamBuilder;
+use native_ossl::typed_params::keygen;
 
 let mut ctx = KeygenCtx::new(c"RSA")?;
 
 let params = ParamBuilder::new()?
-    .push_uint(c"bits", 4096)?
+    .set(keygen::BITS, &4096)?
     .build()?;
 ctx.set_params(&params)?;
 
@@ -616,11 +617,12 @@ assert!(verifier.verify_oneshot(b"message to sign", &sig)?);
 use native_ossl::pkey::{KeygenCtx, Signer, Verifier, SignInit};
 use native_ossl::digest::DigestAlg;
 use native_ossl::params::ParamBuilder;
+use native_ossl::typed_params::ec;
 
 // Generate P-256 key
 let mut ctx = KeygenCtx::new(c"EC")?;
 let curve_params = ParamBuilder::new()?
-    .push_utf8_string(c"group", c"P-256")?
+    .set(ec::GROUP, c"P-256")?
     .build()?;
 ctx.set_params(&curve_params)?;
 let key = ctx.generate()?;
@@ -642,11 +644,12 @@ use `RawSigner` to sign the hash directly without re-hashing:
 ```rust
 use native_ossl::pkey::{KeygenCtx, RawSigner, RawVerifier};
 use native_ossl::params::ParamBuilder;
+use native_ossl::typed_params::ec;
 
 // Generate P-256 key
 let mut ctx = KeygenCtx::new(c"EC")?;
 let curve_params = ParamBuilder::new()?
-    .push_utf8_string(c"group", c"P-256")?
+    .set(ec::GROUP, c"P-256")?
     .build()?;
 ctx.set_params(&curve_params)?;
 let priv_key = ctx.generate()?;
@@ -669,13 +672,14 @@ To configure RSA PSS padding after construction, use `set_params`:
 ```rust
 use native_ossl::pkey::{KeygenCtx, RawSigner};
 use native_ossl::params::ParamBuilder;
+use native_ossl::typed_params::sig;
 
 let key = KeygenCtx::new(c"RSA")?.generate()?;
 let mut signer = RawSigner::new(&key, None)?;
 
 let pss_params = ParamBuilder::new()?
-    .push_utf8_ptr(c"pad-mode", c"pss")?
-    .push_int(c"saltlen", 32)?
+    .set(sig::PAD_MODE, c"pss")?
+    .set(sig::SALTLEN, &32)?
     .build()?;
 signer.set_params(&pss_params)?;
 
@@ -732,11 +736,12 @@ if signer.supports_streaming() {
 ```rust
 use native_ossl::pkey::{KeygenCtx, PkeyEncryptCtx, PkeyDecryptCtx};
 use native_ossl::params::ParamBuilder;
+use native_ossl::typed_params::sig;
 
 let key = KeygenCtx::new(c"RSA")?.generate()?;
 
 let oaep = ParamBuilder::new()?
-    .push_utf8_ptr(c"pad-mode",    c"oaep")?
+    .set(sig::PAD_MODE, c"oaep")?
     .push_utf8_ptr(c"oaep-digest", c"SHA-256")?
     .build()?;
 
@@ -764,11 +769,12 @@ fresh `Pkey<Private>`. The public components of both keys must match.
 ```ignore
 use native_ossl::pkey::{KeygenCtx, Pkey, Private, Public};
 use native_ossl::params::ParamBuilder;
+use native_ossl::typed_params::ec;
 
 // 1. Generate a P-256 key pair.
 let mut ctx = KeygenCtx::new(c"EC")?;
 let curve = ParamBuilder::new()?
-    .push_utf8_string(c"group", c"P-256")?
+    .set(ec::GROUP, c"P-256")?
     .build()?;
 ctx.set_params(&curve)?;
 let original: Pkey<Private> = ctx.generate()?;
@@ -910,7 +916,7 @@ assert_eq!(shared, result.shared_secret);
   number of times before `generate` to layer parameter changes. Each call applies
   incrementally; earlier settings are not erased unless the same key is overwritten.
 - **`KeygenCtx::get_params` getter pattern** — build a `Params` array with placeholder
-  values (e.g. `push_uint(c"security-bits", 0)`), call `get_params`, then read back the
+  values (e.g. `set(keygen::SECURITY_BITS, &0)`), call `get_params`, then read back the
   filled values with `params.get_uint` / `params.get_utf8_string` etc. The placeholder
   value is overwritten by OpenSSL; only the key name matters for the query. For string
   parameters, the placeholder must be long enough to receive the returned value.

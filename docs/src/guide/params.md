@@ -24,6 +24,17 @@ impl<'a> ParamBuilder<'a> {
     /// Allocate a new empty builder. Returns Err on OOM.
     pub fn new() -> Result<Self, ErrorStack>;
 
+    // ── Typed push (preferred) ──────────────────────────────────────────
+    //
+    // Use `set()` with typed constants from `typed_params` for compile-time
+    // type checking.  The correct push_* method is dispatched automatically.
+    pub fn set<P: TypedParam>(self, param: P, value: &P::Value)
+        -> Result<Self, ErrorStack>;
+
+    // ── Raw push (escape hatch) ─────────────────────────────────────────
+    //
+    // Use these when typed constants are not available for your parameter.
+
     // Integer parameters — values are copied into builder-internal storage
     pub fn push_int(self, key: &CStr, val: i32)    -> Result<Self, ErrorStack>;
     pub fn push_uint(self, key: &CStr, val: u32)   -> Result<Self, ErrorStack>;
@@ -53,6 +64,35 @@ impl<'a> ParamBuilder<'a> {
     pub fn build(self) -> Result<Params<'a>, ErrorStack>;
 }
 ```
+
+## Typed Parameters (`typed_params`)
+
+The `typed_params` module provides algorithm-scoped constants that pair each
+OpenSSL parameter name with its expected Rust value type.  Using `set()` with
+these constants catches type mismatches at compile time:
+
+```rust
+use native_ossl::params::ParamBuilder;
+use native_ossl::typed_params::{rsa, ec, sig};
+
+// RSA — BnParam enforces &[u8] values
+let params = ParamBuilder::new()?
+    .set(rsa::N, &n_bytes)?        // compiles: BnParam expects &[u8]
+    .set(rsa::E, &e_bytes)?
+    .build()?;
+
+// EC — Utf8Param enforces &CStr values
+let params = ParamBuilder::new()?
+    .set(ec::GROUP, c"P-256")?     // compiles: Utf8Param expects &CStr
+    .build()?;
+
+// These would NOT compile:
+// .set(rsa::N, &42i32)?           // BnParam::Value is [u8], not i32
+// .set(ec::GROUP, &[0u8])?        // Utf8Param::Value is CStr, not [u8]
+```
+
+Available submodules: `rsa`, `ec`, `dh`, `curve25519`, `ml_dsa`, `ml_kem`,
+`slh_dsa`, `keygen`, `sig`.
 
 ## `Params<'a>`
 
@@ -207,9 +247,10 @@ manipulation. See [Asymmetric Keys](pkey.md) for examples.
 
 ```rust
 use native_ossl::params::ParamBuilder;
+use native_ossl::typed_params::sig;
 
 let oaep = ParamBuilder::new()?
-    .push_utf8_ptr(c"pad-mode",    c"oaep")?
+    .set(sig::PAD_MODE, c"oaep")?
     .push_utf8_ptr(c"oaep-digest", c"SHA-256")?
     .build()?;
 
@@ -236,9 +277,10 @@ RSA key pair:
 ```ignore
 use native_ossl::pkey::{KeygenCtx, Pkey, Private};
 use native_ossl::params::ParamBuilder;
+use native_ossl::typed_params::keygen;
 
 let mut ctx = KeygenCtx::new(c"RSA")?;
-let bits = ParamBuilder::new()?.push_uint(c"bits", 2048)?.build()?;
+let bits = ParamBuilder::new()?.set(keygen::BITS, &2048)?.build()?;
 ctx.set_params(&bits)?;
 let key: Pkey<Private> = ctx.generate()?;
 

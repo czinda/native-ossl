@@ -94,10 +94,7 @@ fn ml_dsa() -> Result<(), Box<dyn std::error::Error>> {
     let message = b"Post-quantum signature over this message";
 
     // Sign — ML-DSA does not use an external hash (digest = None).
-    let init = SignInit {
-        digest: None,
-        params: None,
-    };
+    let init = SignInit::new(None, None);
     let mut signer = Signer::new(&priv_key, &init)?;
     let sig = signer.sign_oneshot(message)?;
     println!("Signature: {} bytes", sig.len());
@@ -140,10 +137,7 @@ fn slh_dsa() -> Result<(), Box<dyn std::error::Error>> {
     let message = b"Hash-based post-quantum signature";
 
     // Sign — SLH-DSA is also a one-shot algorithm with no external digest.
-    let init = SignInit {
-        digest: None,
-        params: None,
-    };
+    let init = SignInit::new(None, None);
     let mut signer = Signer::new(&priv_key, &init)?;
     let sig = signer.sign_oneshot(message)?;
     println!("Signature: {} bytes", sig.len());

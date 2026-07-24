@@ -284,10 +284,7 @@ impl SignatureVerificationAlgorithm for OsslVerifyAlg {
             OsslPadding::None => None,
         };
 
-        let init = SignInit {
-            digest: digest.as_ref(),
-            params: padding_params.as_ref(),
-        };
+        let init = SignInit::new(digest.as_ref(), padding_params.as_ref());
 
         let mut verifier = Verifier::new(&pub_key, &init).map_err(|e| {
             log::debug!("verify: Verifier::new: {e}");

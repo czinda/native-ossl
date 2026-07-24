@@ -5,7 +5,7 @@
 //! supply a full `SubjectPublicKeyInfo` DER blob; for EC and Ed25519 the raw key
 //! bytes are accepted and the SPKI wrapper is added internally.
 
-use crate::error::{KeyRejected, Unspecified};
+use crate::error::{log_and_unspecified, KeyRejected, Unspecified};
 use native_ossl::digest::DigestAlg;
 use native_ossl::params::ParamBuilder;
 use native_ossl::pkey::{KeygenCtx, Pkey, Private, Public, SignInit, Signer, Verifier};
@@ -138,15 +138,15 @@ impl EcdsaKeyPair {
         let curve = alg.ec_curve.ok_or(Unspecified)?;
         let spki_header = alg.spki_header.ok_or(Unspecified)?;
 
-        let mut ctx = KeygenCtx::new(c"EC").map_err(|_| Unspecified)?;
+        let mut ctx = KeygenCtx::new(c"EC").map_err(log_and_unspecified)?;
         let params = ParamBuilder::new()
             .and_then(|b| b.set(native_ossl::typed_params::ec::GROUP, curve))
             .and_then(ParamBuilder::build)
-            .map_err(|_| Unspecified)?;
-        ctx.set_params(&params).map_err(|_| Unspecified)?;
-        let priv_key = ctx.generate().map_err(|_| Unspecified)?;
+            .map_err(log_and_unspecified)?;
+        ctx.set_params(&params).map_err(log_and_unspecified)?;
+        let priv_key = ctx.generate().map_err(log_and_unspecified)?;
 
-        let spki = priv_key.public_key_to_der().map_err(|_| Unspecified)?;
+        let spki = priv_key.public_key_to_der().map_err(log_and_unspecified)?;
         let raw_pub = spki.get(spki_header.len()..).ok_or(Unspecified)?.to_vec();
 
         Ok(Self {
@@ -207,13 +207,10 @@ impl EcdsaKeyPair {
         message: &[u8],
     ) -> Result<Signature, Unspecified> {
         let digest_name = self.alg.digest_name.ok_or(Unspecified)?;
-        let digest_alg = DigestAlg::fetch(digest_name, None).map_err(|_| Unspecified)?;
-        let init = SignInit {
-            digest: Some(&digest_alg),
-            params: None,
-        };
-        let mut signer = Signer::new(&self.priv_key, &init).map_err(|_| Unspecified)?;
-        let sig = signer.sign_oneshot(message).map_err(|_| Unspecified)?;
+        let digest_alg = DigestAlg::fetch(digest_name, None).map_err(log_and_unspecified)?;
+        let init = SignInit::new(Some(&digest_alg), None);
+        let mut signer = Signer::new(&self.priv_key, &init).map_err(log_and_unspecified)?;
+        let sig = signer.sign_oneshot(message).map_err(log_and_unspecified)?;
         Ok(Signature(sig))
     }
 }
@@ -239,9 +236,9 @@ impl Ed25519KeyPair {
     ///
     /// Returns `Unspecified` if OpenSSL key generation fails.
     pub fn generate() -> Result<Self, Unspecified> {
-        let mut ctx = KeygenCtx::new(c"ED25519").map_err(|_| Unspecified)?;
-        let priv_key = ctx.generate().map_err(|_| Unspecified)?;
-        let spki = priv_key.public_key_to_der().map_err(|_| Unspecified)?;
+        let mut ctx = KeygenCtx::new(c"ED25519").map_err(log_and_unspecified)?;
+        let priv_key = ctx.generate().map_err(log_and_unspecified)?;
+        let spki = priv_key.public_key_to_der().map_err(log_and_unspecified)?;
         let raw_pub = spki
             .get(ED25519_SPKI_HEADER.len()..)
             .ok_or(Unspecified)?
@@ -287,12 +284,9 @@ impl Ed25519KeyPair {
     ///
     /// Returns `Unspecified` if the signing operation fails.
     pub fn sign(&self, message: &[u8]) -> Result<Signature, Unspecified> {
-        let init = SignInit {
-            digest: None,
-            params: None,
-        };
-        let mut signer = Signer::new(&self.priv_key, &init).map_err(|_| Unspecified)?;
-        let sig = signer.sign_oneshot(message).map_err(|_| Unspecified)?;
+        let init = SignInit::new(None, None);
+        let mut signer = Signer::new(&self.priv_key, &init).map_err(log_and_unspecified)?;
+        let sig = signer.sign_oneshot(message).map_err(log_and_unspecified)?;
         Ok(Signature(sig))
     }
 }
@@ -361,14 +355,11 @@ fn verify_with_key(
     match alg.digest_name {
         None => {
             // Ed25519: no pre-hashing.
-            let init = SignInit {
-                digest: None,
-                params: None,
-            };
-            let mut verifier = Verifier::new(pub_key, &init).map_err(|_| Unspecified)?;
+            let init = SignInit::new(None, None);
+            let mut verifier = Verifier::new(pub_key, &init).map_err(log_and_unspecified)?;
             let ok = verifier
                 .verify_oneshot(message, signature)
-                .map_err(|_| Unspecified)?;
+                .map_err(log_and_unspecified)?;
             if ok {
                 Ok(())
             } else {
@@ -386,26 +377,23 @@ fn verify_digest(
     message: &[u8],
     signature: &[u8],
 ) -> Result<(), Unspecified> {
-    let digest_alg = DigestAlg::fetch(digest_name, None).map_err(|_| Unspecified)?;
+    let digest_alg = DigestAlg::fetch(digest_name, None).map_err(log_and_unspecified)?;
 
     let params = if rsa_pss {
         let p = ParamBuilder::new()
             .and_then(|b| b.set(native_ossl::typed_params::sig::PAD_MODE, c"pss"))
             .and_then(ParamBuilder::build)
-            .map_err(|_| Unspecified)?;
+            .map_err(log_and_unspecified)?;
         Some(p)
     } else {
         None
     };
 
-    let init = SignInit {
-        digest: Some(&digest_alg),
-        params: params.as_ref(),
-    };
-    let mut verifier = Verifier::new(pub_key, &init).map_err(|_| Unspecified)?;
+    let init = SignInit::new(Some(&digest_alg), params.as_ref());
+    let mut verifier = Verifier::new(pub_key, &init).map_err(log_and_unspecified)?;
     let ok = verifier
         .verify_oneshot(message, signature)
-        .map_err(|_| Unspecified)?;
+        .map_err(log_and_unspecified)?;
     if ok {
         Ok(())
     } else {

@@ -156,10 +156,7 @@ impl OsslSigner {
             None
         };
 
-        let init = SignInit {
-            digest: digest.as_ref(),
-            params: padding_params.as_ref(),
-        };
+        let init = SignInit::new(digest.as_ref(), padding_params.as_ref());
 
         let mut signer = Signer::new(&self.key, &init)
             .map_err(|e| Error::General(format!("Signer::new: {e}")))?;

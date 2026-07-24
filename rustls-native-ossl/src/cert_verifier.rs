@@ -692,10 +692,7 @@ pub fn verify_ml_dsa_tls13_signature(
     let pub_key = x509
         .public_key()
         .map_err(|e| Error::General(format!("ML-DSA: public key extraction failed: {e}")))?;
-    let init = SignInit {
-        digest: None, // ML-DSA is self-hashing; no pre-hash digest
-        params: None,
-    };
+    let init = SignInit::new(None, None);
     let mut verifier = Verifier::new(&pub_key, &init)
         .map_err(|e| Error::General(format!("ML-DSA: verifier init failed: {e}")))?;
     let ok = verifier

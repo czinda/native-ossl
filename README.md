@@ -14,7 +14,10 @@ PKCS#12, BIO, and provider/library-context management.
 |--------|-------|
 | `error` | `ErrorStack` — full OpenSSL error queue on failure |
 | `lib_ctx` | `LibCtx`, `Provider` — isolated library contexts |
-| `params` | `ParamBuilder`, `Params` — typed `OSSL_PARAM` arrays with in-place setters |
+| `params` | `ParamBuilder`, `Params` — typed `OSSL_PARAM` arrays with `set()` method for compile-time type safety |
+| `typed_params` | Algorithm-scoped typed parameter constants (`rsa::N`, `ec::GROUP`, `sig::PAD_MODE`, etc.) |
+| `pkey_builder` | Per-algorithm key import builders (`RsaPrivKeyBuilder`, `EcPrivKeyBuilder`, `RawKeyBuilder`, `DhPrivKeyBuilder`) |
+| `pkey_params` | OpenSSL parameter name constants and key-type identifiers |
 | `digest` | `DigestAlg`, `DigestCtx` — including mid-stream context fork and checkpoint serialization |
 | `cipher` | `CipherAlg`, `CipherCtx<Dir>`, `AeadEncryptCtx`, `AeadDecryptCtx` |
 | `mac` | `MacAlg`, `MacCtx`, `HmacCtx`, `CmacCtx` |
@@ -50,7 +53,7 @@ export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig"
 
 ```toml
 [dependencies]
-native-ossl = { version = "0.1" }
+native-ossl = { version = "0.2" }
 ```
 
 ### SHA-256

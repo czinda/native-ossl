@@ -5,7 +5,7 @@
 %global crate native-ossl
 
 Name:           rust-native-ossl
-Version:        0.1.13
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Native Rust idiomatic bindings to OpenSSL
 

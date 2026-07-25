@@ -17,7 +17,7 @@ This crate is an implementation detail of [`native-ossl`](../native-ossl).
   | `ossl307` | OpenSSL ≥ 3.0.7 (always set at the minimum floor) |
   | `ossl320` | OpenSSL ≥ 3.2.0 |
   | `ossl350` | OpenSSL ≥ 3.5.0 |
-  | `ossl400` | OpenSSL ≥ 4.0.0 |
+  | `ossl_v400` | OpenSSL ≥ 4.0.0 |
   | `ossl_slhdsa` | SLH-DSA algorithm family present |
   | `ossl_mldsa`  | ML-DSA algorithm family present |
   | `ossl_mlkem`  | ML-KEM algorithm family present |

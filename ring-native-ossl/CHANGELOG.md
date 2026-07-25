@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.2.0] — 2026-07-25
+
+### Changed
+
+- Adopt the typed parameter API from `native-ossl` — all raw
+  `push_utf8_string(c"group", ...)` and `push_utf8_string(c"pad-mode", ...)`
+  calls replaced with `ParamBuilder::set(typed_params::ec::GROUP, ...)` and
+  `set(typed_params::sig::PAD_MODE, ...)` for compile-time type safety
+- Use `SignInit::new()` constructor instead of struct-literal syntax, matching
+  the `#[non_exhaustive]` change in `native-ossl` 0.2.0
+
 ## [0.1.13] — 2026-07-23
 
 Workspace version bump; no functional changes to this crate.
@@ -53,7 +64,8 @@ crate backed by native-ossl (OpenSSL).
   RSA-PKCS1 (sign and verify)
 - `ring::rand` — `SecureRandom` backed by `RAND_bytes`
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.13...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.2.0...HEAD
+[0.2.0]: https://codeberg.org/abbra/native-ossl/compare/v0.1.13...v0.2.0
 [0.1.13]: https://codeberg.org/abbra/native-ossl/compare/v0.1.12...v0.1.13
 [0.1.12]: https://codeberg.org/abbra/native-ossl/compare/v0.1.11...v0.1.12
 [0.1.11]: https://codeberg.org/abbra/native-ossl/compare/v0.1.10...v0.1.11

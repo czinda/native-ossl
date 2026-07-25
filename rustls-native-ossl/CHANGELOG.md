@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.2.0] — 2026-07-25
+
+### Changed
+
+- Adopt the typed parameter API from `native-ossl` — all raw
+  `push_utf8_string(c"group", ...)` and `push_utf8_string(c"digest", ...)`
+  calls replaced with `ParamBuilder::set(typed_params::ec::GROUP, ...)` and
+  `set(typed_params::sig::DIGEST, ...)` for compile-time type safety
+- Use `SignInit::new()` constructor instead of struct-literal syntax, matching
+  the `#[non_exhaustive]` change in `native-ossl` 0.2.0
+
 ## [0.1.13] — 2026-07-23
 
 ### Added
@@ -99,7 +110,8 @@ backed by native-ossl (OpenSSL).
   TLS 1.3 connection for post-quantum forward secrecy using HKDF-SHA256;
   requires OpenSSL 3.3+ with ML-KEM support
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.13...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.2.0...HEAD
+[0.2.0]: https://codeberg.org/abbra/native-ossl/compare/v0.1.13...v0.2.0
 [0.1.13]: https://codeberg.org/abbra/native-ossl/compare/v0.1.12...v0.1.13
 [0.1.12]: https://codeberg.org/abbra/native-ossl/compare/v0.1.11...v0.1.12
 [0.1.11]: https://codeberg.org/abbra/native-ossl/compare/v0.1.10...v0.1.11

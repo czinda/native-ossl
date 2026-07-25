@@ -7,16 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-07-25
+
 ### Added
 
-- ML-DSA-44/65/87 server-side signing in `rustls-native-ossl`: private key
-  loading and TLS 1.3 signing for post-quantum ML-DSA keys (OpenSSL 3.3+)
+- **Typed parameter API** — `ParamBuilder::set()` replaces the raw `push_*`
+  methods with compile-time type checking; new `typed_params` module provides
+  algorithm-scoped constants (`rsa::N`, `ec::GROUP`, `sig::PAD_MODE`,
+  `keygen::BITS`, etc.) that pair each OpenSSL parameter name with its
+  expected Rust type
+- **Key import builders** (`pkey_builder`) — per-algorithm builders
+  (`RsaPrivKeyBuilder`, `EcPrivKeyBuilder`, `RawKeyBuilder`,
+  `DhPrivKeyBuilder`, and public-key variants) that construct keys from raw
+  components with correct parameter names enforced at compile time
+- ML-DSA-44/65/87 server-side signing in `rustls-native-ossl` for TLS 1.3
+  handshakes with post-quantum ML-DSA keys (OpenSSL 3.3+)
 - `verify_ml_dsa_tls13_signature()` made public and re-exported from
-  `rustls-native-ossl` crate root for use in custom certificate verifiers
+  `rustls-native-ossl` crate root for custom certificate verifiers
 - 26 TLS handshake integration tests in `rustls-native-ossl` covering all
   key types, cipher suites, key exchange groups, client auth, and negative cases
-- Upstream rustls compatibility canary (`.github/workflows/rustls-canary.yml`
-  and `canary` job in `contrib/ci/local-ci.sh`)
+- Upstream rustls compatibility canary CI job
+
+### Changed
+
+- **`pkey` module split** — the monolithic `pkey.rs` (3 200+ lines) is now a
+  `pkey/` directory with focused submodules (`sign`, `raw_sign`, `derive`,
+  `encrypt`, `kem`, `message_sign`); public API is unchanged
+- **`SignInit` is `#[non_exhaustive]`** — construct via `SignInit::new(digest,
+  params)` or `SignInit::default()` instead of struct literals; this allows
+  future fields to be added without a breaking change
+- `MessageSigner::new` and `MessageVerifier::new` now take `&SigAlg`
+  (immutable borrow) instead of `&mut SigAlg`
+- All `pkey` context types (`Signer`, `Verifier`, `RawSigner`, `RawVerifier`,
+  `DeriveCtx`, `PkeyEncryptCtx`, `PkeyDecryptCtx`, `EncapCtx`, `DecapCtx`,
+  `KeygenCtx`) now implement `Debug` and `Send`
+- All consumers across `ring-native-ossl`, `rustls-native-ossl`, and examples
+  migrated from raw `push_*` calls to the typed parameter API
 
 ### Fixed
 
@@ -110,7 +136,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Book-style documentation (`docs/`)
 - Public `as_ptr()` / `from_ptr()` raw pointer accessors on all wrapper types
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.10...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.2.0...HEAD
+[0.2.0]: https://codeberg.org/abbra/native-ossl/compare/v0.1.10...v0.2.0
 [0.1.10]: https://codeberg.org/abbra/native-ossl/compare/v0.1.9...v0.1.10
 [0.1.1]: https://codeberg.org/abbra/native-ossl/compare/v0.1.0...v0.1.1
 [0.1.0]: https://codeberg.org/abbra/native-ossl/releases/tag/v0.1.0

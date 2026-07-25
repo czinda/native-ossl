@@ -8,6 +8,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [0.2.0] — 2026-07-25
+
+### Added
+
+- **`pkey_builder` module** — per-algorithm key import builders
+  (`RsaPrivKeyBuilder`, `EcPrivKeyBuilder`, `RawKeyBuilder`,
+  `DhPrivKeyBuilder`, and public-key variants) that construct `Pkey` values
+  from raw components with correct parameter names enforced at compile time,
+  replacing error-prone manual `ParamBuilder` arrays
+- **`typed_params` module** — algorithm-scoped typed constants (`rsa::N`,
+  `ec::GROUP`, `sig::PAD_MODE`, `keygen::BITS`, etc.) that pair each OpenSSL
+  parameter name with its expected Rust type for compile-time checking
+- **`ParamBuilder::set()`** — generic method that dispatches to the correct
+  `push_*` call based on the typed parameter marker, replacing raw string-based
+  `push_utf8_string`, `push_int`, `push_bn`, etc.
+- `PkeyDecryptCtx::decrypt_len()` for querying plaintext output size
+- `Debug` impls for all `pkey` context types (`Signer`, `Verifier`,
+  `RawSigner`, `RawVerifier`, `DeriveCtx`, `PkeyEncryptCtx`,
+  `PkeyDecryptCtx`, `EncapCtx`, `DecapCtx`, `KeygenCtx`, `Pkey<T>`)
+- `Send` impls for `DeriveCtx`, `PkeyEncryptCtx`, `PkeyDecryptCtx`,
+  `EncapCtx`, `DecapCtx`, `KeygenCtx`
+- `Clone` and `Debug` derives on `EncapResult`
+- New tests for RSA-OAEP encrypt/decrypt round-trip and ML-KEM-768
+  encapsulate/decapsulate round-trip
+
+### Changed
+
+- **`pkey` module split** — the 3 200-line `pkey.rs` is now a `pkey/` directory
+  with focused submodules: `mod.rs` (core types, loading, keygen), `sign.rs`,
+  `raw_sign.rs`, `derive.rs`, `encrypt.rs`, `kem.rs`, `message_sign.rs`;
+  public API is unchanged
+- **`SignInit` is `#[non_exhaustive]`** with a new `SignInit::new(digest,
+  params)` constructor — struct-literal construction is no longer available
+  outside the crate, allowing future fields without a breaking change
+- `MessageSigner::new` and `MessageVerifier::new` now take `&SigAlg`
+  (immutable borrow) instead of `&mut SigAlg`
+- `Pkey::from_ptr` panics on null (was `debug_assert`)
+
 ## [0.1.13] — 2026-07-23
 
 ### Added
@@ -225,7 +263,8 @@ functional changes to this crate.
 - Cfg flags forwarded from `native-ossl-sys`: `ossl320`, `ossl_v400`, and PQC algorithm flags (`ossl_mlkem`, `ossl_mldsa`, `ossl_slhdsa`)
 - `fips-provider` feature flag (enables internal FIPS provider APIs from `native-ossl-sys`)
 
-[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.1.13...HEAD
+[Unreleased]: https://codeberg.org/abbra/native-ossl/compare/v0.2.0...HEAD
+[0.2.0]: https://codeberg.org/abbra/native-ossl/compare/v0.1.13...v0.2.0
 [0.1.13]: https://codeberg.org/abbra/native-ossl/compare/v0.1.12...v0.1.13
 [0.1.12]: https://codeberg.org/abbra/native-ossl/compare/v0.1.11...v0.1.12
 [0.1.11]: https://codeberg.org/abbra/native-ossl/compare/v0.1.10...v0.1.11
